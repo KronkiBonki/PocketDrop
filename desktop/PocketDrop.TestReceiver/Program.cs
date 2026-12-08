@@ -23,6 +23,8 @@ var pairing = new PairingService(Path.Combine(state, "devices.json"));
 var code = Environment.GetEnvironmentVariable("POCKETDROP_PAIR_CODE") ?? "123456";
 pairing.StartWithCode(code);
 pairing.Paired += d => { Console.WriteLine($"PAIRED {d.Name}"); pairing.StartWithCode(code); };
+// A code lasts 2 minutes, and a slow build (no cache) can start the tests later than that: renew it every minute.
+using var renewCode = new Timer(_ => pairing.StartWithCode(code), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 // POCKETDROP_OUTBOX_FILE=<path>: every phone that pairs gets this file in its outbox (for the Android end-to-end test).
 var outbox = new Outbox(Path.Combine(state, "outbox.json"));
 var outboxFile = Environment.GetEnvironmentVariable("POCKETDROP_OUTBOX_FILE");
