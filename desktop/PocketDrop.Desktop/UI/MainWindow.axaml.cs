@@ -17,6 +17,9 @@ namespace PocketDrop.UI
     /// <summary>One row of "Recent drops".</summary>
     public sealed record RecentItem(string Name, string Detail);
 
+    /// <summary>One row of "Paired phones".</summary>
+    public sealed record DeviceItem(string Id, string Name, string Detail);
+
     public partial class MainWindow : Window
     {
         private readonly ReceiverHost _host = null!;
@@ -59,6 +62,10 @@ namespace PocketDrop.UI
 
             host.StatusChanged += OnHostStatusChanged;
             Closed += (_, _) => host.StatusChanged -= OnHostStatusChanged;
+            host.Pairing.Changed += OnPairingChanged;
+            Closed += (_, _) => host.Pairing.Changed -= OnPairingChanged;
+            _codeTimer.Tick += (_, _) => RefreshPairing();
+            Closed += (_, _) => _codeTimer.Stop();
             if (Application.Current is App app)
             {
                 app.UpdateStateChanged += OnUpdateStateChanged;
@@ -68,6 +75,7 @@ namespace PocketDrop.UI
             Activated += (_, _) => { RefreshNetwork(); RefreshRecent(); };
 
             RefreshFolder();
+            RefreshPairing();
             RefreshStatus();
             RefreshNetwork();
             RefreshRecent();
@@ -91,6 +99,57 @@ namespace PocketDrop.UI
 
         private static IBrush Brush(string key) =>
             Application.Current!.TryFindResource(key, out var value) && value is IBrush b ? b : Brushes.Gray;
+
+        // ---- Pairing -----------------------------------------------------------------------
+
+        private readonly DispatcherTimer _codeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+
+        private void OnPairingChanged() => Dispatcher.UIThread.Post(RefreshPairing);
+
+        private void RefreshPairing()
+        {
+            var pairing = _host.Pairing;
+            var code = pairing.ActiveCode;
+            CodePanel.IsVisible = code != null;
+            PairButton.IsVisible = code == null;
+            if (code != null)
+            {
+                CodeText.Text = code[..3] + " " + code[3..];
+                var left = pairing.ExpiresUtc - DateTime.UtcNow;
+                if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+                CodeHint.Text = Loc.F("pair.codeHint", left.ToString(@"m\:ss"));
+                if (!_codeTimer.IsEnabled) _codeTimer.Start();
+            }
+            else
+            {
+                _codeTimer.Stop();
+            }
+
+            var devices = pairing.Devices
+                .OrderByDescending(d => d.LastSeenUtc ?? d.PairedUtc)
+                .Select(d => new DeviceItem(d.Id, d.Name,
+                    Loc.T(d.Kind == "browser" ? "pair.browser" : "pair.app") + " · " + Loc.F("pair.since", d.PairedUtc.ToLocalTime().ToString("d"))))
+                .ToList();
+            DeviceList.ItemsSource = devices;
+            DevicesEmpty.IsVisible = devices.Count == 0;
+        }
+
+        private void OnStartPairing(object? sender, RoutedEventArgs e)
+        {
+            _host.Pairing.Start();
+            RefreshPairing();
+        }
+
+        private void OnStopPairing(object? sender, RoutedEventArgs e)
+        {
+            _host.Pairing.Stop();
+            RefreshPairing();
+        }
+
+        private void OnRemoveDevice(object? sender, RoutedEventArgs e)
+        {
+            if (sender is Control { Tag: string id }) _host.Pairing.Remove(id);
+        }
 
         // ---- Updates -----------------------------------------------------------------------
 
@@ -281,7 +340,7 @@ namespace PocketDrop.UI
             var addresses = SystemHelpers.LocalAddresses();
             AddressText.Text = addresses.Count == 0 ? Loc.T("pc.noNetwork") : string.Join("   ", addresses);
 
-            var url = addresses.Count == 0 ? null : $"http://{addresses[0]}:{AppInfo.HttpPort}";
+            var url = addresses.Count == 0 ? null : $"https://{addresses[0]}:{AppInfo.HttpPort}";
             UrlText.Text = url ?? Loc.T("pc.noNetwork");
             if (url == _lastUrl) return;
             _lastUrl = url;

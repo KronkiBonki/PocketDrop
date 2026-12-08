@@ -79,6 +79,12 @@
   button { -webkit-user-select: none; user-select: none; }
   .hidden { display: none !important; }
   .err { color: var(--bad); font-size: 14px; margin-top: 8px; }
+  .code { width: 100%; font: inherit; font-size: 30px; letter-spacing: 10px; text-align: center; color: var(--text);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 6px 0 10px; }
+  .primary { width: 100%; border: 0; border-radius: 12px; padding: 14px; font: inherit; font-weight: 700; color: #fff; background: var(--accent); }
+  .primary:disabled { opacity: .4; }
+  .lock { color: var(--muted); font-size: 12.5px; margin: -8px 0 14px; text-align: center; }
+  .link { border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 13px; padding: 4px 0; }
 </style>
 </head>
 <body>
@@ -101,6 +107,15 @@
     <button type="button" id="installClose" aria-label="close">✕</button>
   </div>
 
+  <section class="card hidden" id="pairCard">
+    <h2 data-t="pairTitle">Pair with this PC</h2>
+    <div class="sub" data-t="pairText">On the PC, open PocketDrop and click “Pair a phone”. Then type the 6-digit code here.</div>
+    <input class="code" id="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+    <button class="primary" id="pairBtn" type="button" disabled data-t="pairBtn">Pair</button>
+    <div class="err hidden" id="pairError"></div>
+  </section>
+
+  <div id="sendUi" class="hidden">
   <section class="card">
     <h2 data-t="files">Files</h2>
     <button class="pick" id="pickBtn" type="button">＋ <span data-t="choose">Choose photos or files</span></button>
@@ -119,11 +134,14 @@
     <select id="folderSelect" class="hidden"></select>
     <div class="summary hidden" id="noFolders" data-t="noFolders">There are no folders yet.</div>
   </section>
+  <div class="lock">🔒 <span data-t="encrypted">Encrypted between this phone and the PC.</span>
+    <button class="link hidden" id="unpairBtn" type="button" data-t="unpair">Unpair</button></div>
+  </div>
 
   <div class="err hidden" id="error"></div>
 </main>
 
-<div class="bar-wrap">
+<div class="bar-wrap hidden" id="barWrap">
   <button class="send" id="sendBtn" disabled>PocketDrop</button>
 </div>
 
@@ -139,6 +157,107 @@
 </div>
 
 <script>
+// PocketDrop crypto for the web page: SPAKE2 pairing (same math as Spake2.cs / Spake2.kt) and AES-GCM for every call.
+(() => {
+  const P = BigInt('0xFFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6955817183995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF');
+  const Q = (P - 1n) / 2n;
+  const G = 2n;
+  const LABEL = 'PocketDrop-SPAKE2-v1';
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  const enc = new TextEncoder();
+
+  const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+  const unhex = s => {
+    if (typeof s !== 'string' || s.length % 2 || /[^0-9a-f]/i.test(s)) throw new Error('bad hex');
+    const out = new Uint8Array(s.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16);
+    return out;
+  };
+  const toInt = b => b.length ? BigInt('0x' + hex(b)) : 0n;
+  const toBytes = v => unhex(v.toString(16).padStart(512, '0'));
+  const concat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  };
+  const lp = b => { const l = new Uint8Array(4); new DataView(l.buffer).setUint32(0, b.length); return concat(l, b); };
+  const sha256 = async data => new Uint8Array(await subtle.digest('SHA-256', data));
+  const hmac = async (key, data) => {
+    const k = await subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return new Uint8Array(await subtle.sign('HMAC', k, data));
+  };
+  const modPow = (b, e, m) => {
+    let r = 1n; b %= m;
+    while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; }
+    return r;
+  };
+  const random = n => globalThis.crypto.getRandomValues(new Uint8Array(n));
+  const equal = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; };
+
+  let groupPromise = null;
+  const hashToGroup = async name => {
+    const parts = [];
+    for (let i = 0; i < 9; i++) parts.push(await sha256(enc.encode(`${LABEL}-${name}-${i}`)));
+    return modPow(toInt(concat(...parts)) % P, 2n, P);
+  };
+  const group = () => groupPromise || (groupPromise = Promise.all([hashToGroup('M'), hashToGroup('N')]).then(([M, N]) => ({ M, N })));
+  const passwordScalar = async code => toInt(await sha256(enc.encode('PocketDrop-code-v1:' + code))) % Q;
+  const randomScalar = () => { for (;;) { const v = toInt(random(264)) % Q; if (v) return v; } };
+
+  async function deriveKeys(clientId, serverId, X, Y, K, w, binding) {
+    const tt = await sha256(concat(lp(enc.encode(LABEL)), lp(enc.encode(clientId)), lp(enc.encode(serverId)),
+      lp(toBytes(X)), lp(toBytes(Y)), lp(toBytes(K)), lp(toBytes(w))));
+    const b = enc.encode(binding);
+    return {
+      transcript: tt,
+      serverConfirm: await hmac(await hmac(tt, enc.encode('server-confirm')), b),
+      clientConfirm: await hmac(await hmac(tt, enc.encode('client-confirm')), b),
+      secret: await hmac(tt, enc.encode('pairing-secret')),
+    };
+  }
+
+  /** Phone side of pairing. start() → send X; finish(Y, confirm) → { secret, clientConfirm } or null for a wrong code. */
+  async function pairClient(code, clientId, serverId, fixedX) {
+    const { M, N } = await group();
+    const w = await passwordScalar(code);
+    const x = fixedX || randomScalar();
+    const X = modPow(G, x, P) * modPow(M, w, P) % P;
+    return {
+      X: hex(toBytes(X)),
+      async finish(yHex, confirmHex, binding = 'web') {
+        const Y = toInt(unhex(yHex));
+        if (yHex.length !== 512 || Y <= 1n || Y >= P - 1n || modPow(Y, Q, P) !== 1n) throw new Error('bad pairing message');
+        const K = modPow(Y * modPow(N, Q - w, P) % P, x, P);
+        const keys = await deriveKeys(clientId, serverId, X, Y, K, w, binding);
+        if (!equal(keys.serverConfirm, unhex(confirmHex))) return null; // wrong code
+        return { secret: keys.secret, clientConfirm: hex(keys.clientConfirm), keys };
+      },
+    };
+  }
+
+  const linkSecret = async key => sha256(enc.encode('PocketDrop-link-v1|' + key));
+  const sessionKey = (secret, clientNonce, serverNonce, deviceId) =>
+    hmac(secret, concat(enc.encode('PocketDrop-session-v1|'), clientNonce, serverNonce, enc.encode(deviceId)));
+
+  const iv = (direction, seq) => {
+    const b = new Uint8Array(12); const v = new DataView(b.buffer);
+    v.setUint32(0, direction); v.setBigUint64(4, BigInt(seq));
+    return b;
+  };
+  const aesKey = raw => subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  const encrypt = async (key, direction, seq, aad, data) =>
+    new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv(direction, seq), additionalData: enc.encode(aad), tagLength: 128 }, key, data));
+  const decrypt = async (key, direction, seq, aad, data) =>
+    new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: iv(direction, seq), additionalData: enc.encode(aad), tagLength: 128 }, key, data));
+
+  globalThis.PDCrypto = {
+    available: !!subtle, hex, unhex, random, pairClient, linkSecret, sessionKey, aesKey, encrypt, decrypt, hmac,
+    _test: { modPow, toInt, toBytes, group, passwordScalar, deriveKeys, P, Q },
+  };
+})();
+</script>
+<script>
 (() => {
   const bg = (navigator.language || '').toLowerCase().startsWith('bg');
   const T = bg ? {
@@ -153,7 +272,13 @@
     cancel: 'Откажи', ok: 'OK', more: 'Изпрати още', oneFile: '1 файл', nFiles: '{0} файла', unreachable: 'Компютърът не отговаря. Отвори PocketDrop на компютъра.',
     unreachableRemote: 'Компютърът не отговаря. Провери дали е пуснат и сканирай отново QR кода от „Отвсякъде“ в PocketDrop (линкът се сменя при всяко пускане).',
     badKey: 'Този линк вече не важи. Сканирай новия QR код от „Отвсякъде“ в PocketDrop.', retrying: 'Слаб сигнал, опитвам пак…',
-    of: '{0} от {1}'
+    of: '{0} от {1}',
+    pairTitle: 'Сдвои с този компютър', pairText: 'На компютъра отвори PocketDrop и натисни „Сдвои телефон“. После въведи 6-цифрения код тук.',
+    pairBtn: 'Сдвои', pairing: 'Сдвояване…', wrongCode: 'Грешен код. Провери кода на компютъра и опитай пак.',
+    notPairing: 'На компютъра първо натисни „Сдвои телефон“.', tooMany: 'Твърде много опити. Натисни „Сдвои телефон“ отново на компютъра.',
+    encrypted: 'Криптирано между този телефон и компютъра.', unpair: 'Разсдвои',
+    insecure: 'Отвори адреса, започващ с https://, от прозореца на PocketDrop на компютъра.',
+    notPaired: 'Компютърът вече не познава този телефон. Сдвои го отново.'
   } : {
     files: 'Files', choose: 'Choose photos or files', folder: 'Folder on the PC',
     newFolder: 'New folder', existingFolder: 'Existing folder', noFolders: 'There are no folders yet.',
@@ -166,7 +291,13 @@
     cancel: 'Cancel', ok: 'OK', more: 'Send more', oneFile: '1 file', nFiles: '{0} files', unreachable: 'The PC is not answering. Open PocketDrop on the PC.',
     unreachableRemote: 'The PC is not answering. Check that it is on, then scan the QR code under “From anywhere” in PocketDrop again (the link changes every time it starts).',
     badKey: 'This link no longer works. Scan the new QR code under “From anywhere” in PocketDrop.', retrying: 'Weak signal, trying again…',
-    of: '{0} of {1}'
+    of: '{0} of {1}',
+    pairTitle: 'Pair with this PC', pairText: 'On the PC, open PocketDrop and click “Pair a phone”. Then type the 6-digit code here.',
+    pairBtn: 'Pair', pairing: 'Pairing…', wrongCode: 'Wrong code. Check the code on the PC and try again.',
+    notPairing: 'On the PC, click “Pair a phone” first.', tooMany: 'Too many tries. Click “Pair a phone” again on the PC.',
+    encrypted: 'Encrypted between this phone and the PC.', unpair: 'Unpair',
+    insecure: 'Open the address that starts with https:// from the PocketDrop window on the PC.',
+    notPaired: 'The PC no longer knows this phone. Pair it again.'
   };
   const f = (s, ...a) => s.replace(/\{(\d)\}/g, (_, i) => a[i]);
   const $ = id => document.getElementById(id);
@@ -181,38 +312,168 @@
   };
   const count = n => n === 1 ? T.oneFile : f(T.nFiles, n);
 
-  let pcName = 'PC', files = [], mode = 'new', folders = [], xhr = null, sessionId = null, cancelled = false;
-
-  // "From anywhere": the link from the PC is https://….trycloudflare.com/?k=<secret>. Every API call carries the
-  // secret. The installed home-screen app starts with it too (the manifest's start_url includes it).
-  const key = (new URLSearchParams(location.search).get('k') || '').toLowerCase();
-  const remote = location.protocol === 'https:';
-  if (/^[0-9a-f]{32}$/.test(key)) document.querySelector('link[rel=manifest]').href = '/manifest.webmanifest?k=' + key;
-  const headers = (extra) => Object.assign(key ? { 'X-PocketDrop-Key': key } : {}, extra || {});
-  const api = (path, opts) => fetch(path, Object.assign({}, opts, { headers: headers(opts && opts.headers), cache: 'no-store' }));
+  let pcName = 'PC', pcId = '', files = [], mode = 'new', folders = [], xhr = null, sessionId = null, cancelled = false;
+  const C = globalThis.PDCrypto;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  // Smaller pieces through the internet: Cloudflare limits one request to 100 MB and mobile links drop.
-  const CHUNK = remote ? 8 * 1024 * 1024 : 32 * 1024 * 1024;
+
+  // "From anywhere": the link is https://….trycloudflare.com/#k=<secret>. The part after # never leaves the phone,
+  // so Cloudflare can't see it; the page derives the encryption key from it. At home the page pairs with a code instead.
+  const key = ((location.hash.match(/k=([0-9a-f]{64})/i) || [])[1] || '').toLowerCase();
+  const remote = !!key;
+  // Every piece is encrypted and checked as a whole, so keep pieces moderate.
+  const CHUNK = 8 * 1024 * 1024;
+
+  const store = {
+    get(id) { try { return JSON.parse(localStorage.getItem('pd-pair-' + id) || 'null'); } catch { return null; } },
+    set(id, v) { try { localStorage.setItem('pd-pair-' + id, JSON.stringify(v)); } catch {} },
+    del(id) { try { localStorage.removeItem('pd-pair-' + id); } catch {} },
+  };
+
+  // ---- Encrypted session ------------------------------------------------------------------
+  let creds = null;      // { id, secret: Uint8Array }
+  let session = null;    // { sid, key: CryptoKey, seq }
+  const textEnc = new TextEncoder(), textDec = new TextDecoder();
+
+  async function startSession() {
+    const nonce = C.random(16);
+    const r = await fetch('/api/session', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: creds.id, nonce: C.hex(nonce) }) });
+    if (r.status === 401) { const e = new Error('unauthorized'); e.code = (await r.json().catch(() => ({}))).error || 'key'; throw e; }
+    if (!r.ok) throw new Error('session');
+    const j = await r.json();
+    const raw = await C.sessionKey(creds.secret, nonce, C.unhex(j.nonce), creds.id);
+    session = { sid: j.sid, key: await C.aesKey(raw), seq: 0 };
+  }
+
+  /** One encrypted call: route like "folders" or "upload/ID/0?offset=0". Returns { status, json }. */
+  async function call(route, body, opts = {}) {
+    for (let attempt = 0; ; attempt++) {
+      if (!session) await startSession();
+      const s = session, seq = ++s.seq;
+      const plain = body instanceof Uint8Array ? body : textEnc.encode(JSON.stringify(body || {}));
+      const data = await C.encrypt(s.key, 0, seq, 'req ' + route, plain);
+      const res = opts.xhr ? await sendXhr(`/api/s/${s.sid}/${route}`, seq, data, opts.onProgress)
+        : await fetch(`/api/s/${s.sid}/${route}`, { method: 'POST', cache: 'no-store', signal: opts.signal,
+            headers: { 'X-PD-Seq': String(seq), 'Content-Type': 'application/octet-stream' }, body: data })
+            .then(async r => ({ status: r.status, body: new Uint8Array(await r.arrayBuffer()) }));
+      if (res.status === 401 && attempt === 0) { session = null; continue; } // the PC restarted: new session
+      if (res.status <= 0) return { status: res.status, json: null };
+      try {
+        const dec = await C.decrypt(s.key, 1, seq, 'res ' + route, res.body);
+        return { status: res.status, json: JSON.parse(textDec.decode(dec)) };
+      } catch {
+        return { status: res.status === 200 ? 0 : res.status, json: null };
+      }
+    }
+  }
+
+  function sendXhr(url, seq, data, onProgress) {
+    return new Promise(resolve => {
+      xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.responseType = 'arraybuffer';
+      xhr.setRequestHeader('X-PD-Seq', String(seq));
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      if (onProgress) xhr.upload.onprogress = e => onProgress(Math.min(e.loaded, data.length - 16));
+      xhr.onload = () => resolve({ status: xhr.status, body: new Uint8Array(xhr.response || new ArrayBuffer(0)) });
+      xhr.onerror = xhr.ontimeout = () => resolve({ status: 0, body: null });
+      xhr.onabort = () => resolve({ status: -1, body: null });
+      xhr.send(data);
+    });
+  }
+
+  // ---- Pairing ------------------------------------------------------------------------------
+  function showPairing(message) {
+    $('pairCard').classList.remove('hidden');
+    $('sendUi').classList.add('hidden'); $('barWrap').classList.add('hidden');
+    if (message) { $('pairError').textContent = message; $('pairError').classList.remove('hidden'); }
+    else $('pairError').classList.add('hidden');
+  }
+  function showSending() {
+    $('pairCard').classList.add('hidden');
+    $('sendUi').classList.remove('hidden'); $('barWrap').classList.remove('hidden');
+    $('unpairBtn').classList.toggle('hidden', remote);
+  }
+
+  let pairBusy = false;
+  async function pair() {
+    const code = $('codeInput').value.replace(/\D/g, '');
+    if (code.length !== 6 || pairBusy) return;
+    pairBusy = true;
+    $('pairBtn').disabled = true; $('pairBtn').textContent = T.pairing; $('pairError').classList.add('hidden');
+    try {
+      const id = C.hex(C.random(16));
+      const p = await C.pairClient(code, id, pcId);
+      const r = await fetch('/api/pair/start', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, device: deviceName(), x: p.X }) });
+      const j = await r.json();
+      if (!r.ok) { showPairing(j.error === 'too_many' ? T.tooMany : j.error === 'not_pairing' ? T.notPairing : T.failedText); return; }
+      const done = await p.finish(j.y, j.confirm);
+      if (!done) { showPairing(T.wrongCode); return; } // the PC's answer doesn't match: wrong code
+      const f = await (await fetch('/api/pair/finish', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pid: j.pid, confirm: done.clientConfirm }) })).json();
+      if (!f.ok) { showPairing(T.wrongCode); return; }
+      store.set(pcId, { id, secret: C.hex(done.secret) });
+      creds = { id, secret: done.secret }; session = null;
+      $('codeInput').value = '';
+      showSending(); await loadFolders();
+    } catch { showPairing(T.unreachable); }
+    finally { pairBusy = false; $('pairBtn').textContent = T.pairBtn; $('pairBtn').disabled = $('codeInput').value.replace(/\D/g, '').length !== 6; }
+  }
+
+  function deviceName() {
+    const ua = navigator.userAgent;
+    if (/iPhone/.test(ua)) return 'iPhone (browser)';
+    if (/iPad/.test(ua)) return 'iPad (browser)';
+    const m = ua.match(/Android[^;]*;\s*([^;)]+?)(?:\s+Build|\))/);
+    if (m && m[1] && m[1] !== 'K') return m[1].trim() + ' (browser)';
+    if (/Android/.test(ua)) return 'Android (browser)';
+    return 'Browser';
+  }
 
   async function loadInfo() {
+    if (!C.available) { showError(T.insecure); return; }
     try {
-      const r = await api('/api/info');
-      if (r.status === 401) { showError(T.badKey); return; }
-      const info = await r.json();
-      pcName = info.name; $('pcName').textContent = info.name;
+      const info = await (await fetch('/api/hello', { cache: 'no-store' })).json();
+      pcName = info.name; pcId = info.id; $('pcName').textContent = info.name;
       document.title = info.app + ' → ' + info.name;
       hideError();
-    } catch { showError(remote ? T.unreachableRemote : T.unreachable); }
+    } catch { showError(remote ? T.unreachableRemote : T.unreachable); updateSend(); return; }
+
+    if (remote) {
+      if (!creds) creds = { id: 'link', secret: await C.linkSecret(key) };
+      showSending();
+    } else {
+      const saved = store.get(pcId);
+      if (!saved) { creds = null; showPairing(); updateSend(); return; }
+      creds = { id: saved.id, secret: C.unhex(saved.secret) };
+      showSending();
+    }
     updateSend();
+    await loadFolders();
   }
 
   async function loadFolders() {
+    if (!creds) return;
     try {
-      folders = (await (await api('/api/folders')).json()).folders || [];
-    } catch { folders = []; }
+      const r = await call('folders');
+      if (r.status === 200 && r.json) folders = r.json.folders || [];
+      else if (r.status === 400 && !remote) { forget(); return; }
+      else if (r.status === 400 && remote) { showError(T.badKey); }
+    } catch (e) {
+      if (e.code === 'not_paired') { forget(); return; }
+      if (e.code === 'key') { showError(T.badKey); return; }
+      folders = [];
+    }
     const sel = $('folderSelect'); sel.innerHTML = '';
     folders.forEach(x => { const o = document.createElement('option'); o.value = x.name; o.textContent = `${x.name}  (${x.files})`; sel.appendChild(o); });
     updateMode();
+  }
+
+  /** The PC removed this phone (or the saved pairing doesn't work any more): pair again. */
+  function forget() {
+    store.del(pcId); creds = null; session = null;
+    showPairing(T.notPaired);
   }
 
   function updateMode() {
@@ -273,18 +534,17 @@
   // (one long request would be cut off by Cloudflare after 100 seconds).
   async function offer(body) {
     offerAbort = new AbortController();
-    const r = await api('/api/offer?wait=0', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: offerAbort.signal, body: JSON.stringify(body)
-    });
-    if (r.status === 401) return { accepted: false, reason: 'key' };
-    let res = await r.json();
+    const r = await call('offer?wait=0', body, { signal: offerAbort.signal });
+    if (!r.json) throw new Error('offer');
+    let res = r.json;
     if (!res.pending) return res;
     ticket = res.ticket;
     let misses = 0;
     while (!cancelled) {
       try {
-        const p = await api('/api/offer/' + ticket, { signal: offerAbort.signal });
-        res = await p.json(); misses = 0;
+        const p = await call('offer/' + ticket, {}, { signal: offerAbort.signal });
+        if (!p.json) throw new Error('poll');
+        res = p.json; misses = 0;
         if (!res.pending) { ticket = null; return res; }
       } catch (e) {
         if (cancelled) break;
@@ -305,9 +565,11 @@
     let res;
     try {
       res = await offer({ folder, files: files.map(x => ({ name: x.name, size: x.size, modified: x.lastModified || null })) });
-    } catch { if (!cancelled) fail('failed'); return; }
+    } catch (e) {
+      if (e && e.code === 'not_paired') { closeSheet(); forget(); return; }
+      if (!cancelled) fail('failed'); return;
+    }
     if (cancelled) return;
-    if (res.reason === 'key') { closeSheet(); showError(T.badKey); return; }
     if (!res.accepted) { fail(res.reason); return; }
 
     sessionId = res.id;
@@ -327,22 +589,26 @@
     }
 
     try {
-      const r = await (await api('/api/finish/' + sessionId, { method: 'POST' })).json();
-      if (!r.ok) { fail(r.error === 'cancelled' ? 'cancelled' : 'failed'); return; }
+      const r = (await call('finish/' + sessionId)).json;
+      if (!r || !r.ok) { fail(r && r.error === 'cancelled' ? 'cancelled' : 'failed'); return; }
       sheet({ icon: '✅', title: T.done, text: f(T.doneText, count(r.saved), r.folder), button: T.more,
         onButton: () => { files = []; renderFiles(); closeSheet(); loadFolders(); } });
     } catch { fail('failed'); }
   }
 
-  // Sends a file in pieces. A piece that fails (weak signal) is sent again, a few times.
+  // Sends a file in pieces, each encrypted on the phone. A piece that fails (weak signal) is sent again, a few times.
   async function uploadFile(index, file, onProgress) {
     let offset = 0;
     do {
       const end = Math.min(file.size, offset + CHUNK);
+      const piece = new Uint8Array(await file.slice(offset, end).arrayBuffer());
       let status = 0;
       for (let attempt = 0; attempt < 5 && !cancelled; attempt++) {
         if (attempt > 0) { $('progressText').textContent = T.retrying; await sleep(1500 * attempt); }
-        status = await uploadPiece(index, offset, file.slice(offset, end), loaded => onProgress(offset + loaded));
+        try {
+          status = (await call(`upload/${sessionId}/${index}?offset=${offset}`, piece,
+            { xhr: true, onProgress: loaded => onProgress(offset + loaded) })).status;
+        } catch { status = 0; }
         if (status === 200 || status === 409 || status === 400) break;
       }
       if (status !== 200 || cancelled) return false;
@@ -351,25 +617,12 @@
     return true;
   }
 
-  function uploadPiece(index, offset, blob, onProgress) {
-    return new Promise(resolve => {
-      xhr = new XMLHttpRequest();
-      xhr.open('POST', `/api/upload/${sessionId}/${index}?offset=${offset}`);
-      if (key) xhr.setRequestHeader('X-PocketDrop-Key', key);
-      xhr.upload.onprogress = e => onProgress(e.loaded);
-      xhr.onload = () => resolve(xhr.status);
-      xhr.onerror = xhr.ontimeout = () => resolve(0);
-      xhr.onabort = () => resolve(-1);
-      xhr.send(blob);
-    });
-  }
-
   function cancel() {
     cancelled = true;
     if (offerAbort) offerAbort.abort();
     if (xhr) xhr.abort();
-    if (ticket) api('/api/offer/' + ticket + '/cancel', { method: 'POST' }).catch(() => {});
-    if (sessionId) api('/api/cancel/' + sessionId, { method: 'POST' }).catch(() => {});
+    if (ticket) call('offer/' + ticket + '/cancel').catch(() => {});
+    if (sessionId) call('cancel/' + sessionId).catch(() => {});
     closeSheet();
   }
 
@@ -402,8 +655,15 @@
   $('modeNew').onclick = () => { mode = 'new'; updateMode(); };
   $('modeExisting').onclick = () => { mode = 'existing'; loadFolders(); };
   $('sendBtn').onclick = send;
+  $('codeInput').oninput = () => {
+    const v = $('codeInput').value.replace(/\D/g, '').slice(0, 6);
+    $('codeInput').value = v; $('pairBtn').disabled = v.length !== 6;
+    if (v.length === 6) pair();
+  };
+  $('pairBtn').onclick = pair;
+  $('unpairBtn').onclick = () => { store.del(pcId); creds = null; session = null; showPairing(); };
 
-  loadInfo(); loadFolders(); renderFiles();
+  loadInfo(); renderFiles();
 })();
 </script>
 </body>

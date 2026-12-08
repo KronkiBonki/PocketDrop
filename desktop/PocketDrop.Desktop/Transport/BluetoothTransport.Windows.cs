@@ -89,7 +89,8 @@ namespace PocketDrop.Transport
             {
                 using var input = socket.InputStream.AsStreamForRead(64 * 1024);
                 using var output = socket.OutputStream.AsStreamForWrite(64 * 1024);
-                await _handler.RunAsync(input, output, "Bluetooth", remote, () =>
+                // Bluetooth is encrypted by Windows and Android themselves (the devices are paired); the proofs are tied to "bluetooth".
+                await _handler.RunAsync(input, output, "Bluetooth", remote, "bluetooth", () =>
                 {
                     try { socket.Dispose(); } catch { }
                 }, _cts.Token);

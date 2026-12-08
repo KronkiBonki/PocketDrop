@@ -29,6 +29,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PocketDrop.Tests" />
+    <InternalsVisibleTo Include="PocketDrop.TestReceiver" />
     <!-- GitHub "owner/repo" the app checks for updates: dotnet publish -p:UpdateRepo=owner/repo -->
     <AssemblyMetadata Include="UpdateRepo" Value="$(UpdateRepo)" Condition="'$(UpdateRepo)' != ''" />
   </ItemGroup>

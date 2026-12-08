@@ -46,6 +46,7 @@ namespace PocketDrop.Transport
                         name = s.DeviceName,
                         tcpPort = AppInfo.TcpPort,
                         httpPort = AppInfo.HttpPort,
+                        tls = true,
                     });
                     await udp.SendAsync(reply, packet.RemoteEndPoint, ct);
                 }

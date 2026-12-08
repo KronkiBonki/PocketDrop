@@ -88,6 +88,11 @@ namespace PocketDrop
             SystemHelpers.SetAutostart(settings.StartWithWindows);
 
             Host = new ReceiverHost(settings, this);
+            Host.Pairing.Paired += d => Dispatcher.UIThread.Post(() =>
+            {
+                Notify(Loc.F("pair.done", d.Name));
+                ShowMain();
+            });
             CreateTray();
             await Host.StartAsync();
             Log.Info($"{AppInfo.AppName} started on {Environment.OSVersion}. Wi-Fi={Host.WifiRunning} Bluetooth={Host.BluetoothRunning}");

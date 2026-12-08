@@ -1,5 +1,7 @@
 using System;
 using System.Net;
+using System.Net.Security;
+using System.Security.Authentication;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,7 +9,9 @@ using PocketDrop.Core;
 
 namespace PocketDrop.Transport
 {
-    /// <summary>Wi-Fi transport for the Android app (stream protocol over TCP).</summary>
+    /// <summary>
+    /// Wi-Fi transport for the Android app: the stream protocol inside TLS (encrypted), using this PC's own certificate.
+    /// </summary>
     public sealed class TcpTransport : IDisposable
     {
         private readonly StreamProtocolHandler _handler;
@@ -47,6 +51,8 @@ namespace PocketDrop.Transport
             }
         }
 
+        private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(15);
+
         private async Task HandleAsync(TcpClient client, CancellationToken ct)
         {
             using (client)
@@ -54,8 +60,27 @@ namespace PocketDrop.Transport
                 client.NoDelay = true;
                 client.ReceiveBufferSize = 1 << 20;
                 var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "?";
-                var stream = client.GetStream();
-                await _handler.RunAsync(stream, stream, "Wi-Fi", remote, () => client.Close(), ct);
+                var cert = Identity.Certificate;
+                await using var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(HandshakeTimeout);
+                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                    {
+                        ServerCertificate = cert,
+                        ClientCertificateRequired = false,
+                        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    }, timeout.Token);
+                }
+                catch (Exception ex)
+                {
+                    // Old (unencrypted) app versions end up here too.
+                    Log.Info($"TLS handshake with {remote} failed: {ex.Message}");
+                    return;
+                }
+                var binding = Identity.TlsBinding(Identity.FingerprintOf(cert));
+                await _handler.RunAsync(tls, tls, "Wi-Fi", remote, binding, () => client.Close(), ct);
             }
         }
 

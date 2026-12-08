@@ -52,6 +52,22 @@ namespace PocketDrop.Core
             ["wifi.enable"] = ("Receive over Wi-Fi", "Получаване през Wi-Fi"),
             ["wifi.hint"] = ("Phone and PC must be on the same Wi-Fi network.", "Телефонът и компютърът трябва да са в една и съща Wi-Fi мрежа."),
 
+            ["section.pairing"] = ("Paired phones", "Сдвоени телефони"),
+            ["pair.hint"] = ("Only paired phones can send to this PC, and everything is encrypted. Pair each phone (the app or its browser) once.",
+                "Само сдвоени телефони могат да пращат към този компютър и всичко е криптирано. Сдвои всеки телефон (приложението или браузъра) веднъж."),
+            ["pair.start"] = ("Pair a phone", "Сдвои телефон"),
+            ["pair.cancel"] = ("Stop", "Спри"),
+            ["pair.codeHint"] = ("Type this code on the phone (in the PocketDrop app or the web page). It works for {0}.",
+                "Въведи този код на телефона (в приложението PocketDrop или в уеб страницата). Важи още {0}."),
+            ["pair.none"] = ("No phones paired yet.", "Все още няма сдвоени телефони."),
+            ["pair.remove"] = ("Remove", "Премахни"),
+            ["pair.app"] = ("app", "приложение"),
+            ["pair.browser"] = ("browser", "браузър"),
+            ["pair.since"] = ("paired {0}", "сдвоен {0}"),
+            ["pair.done"] = ("{0} is now paired with this PC.", "{0} вече е сдвоен с този компютър."),
+            ["browser.certHint"] = ("The first time, the phone warns that the connection isn't private (this PC has its own certificate, not one from a company). Tap Advanced → Continue. Your files are still encrypted.",
+                "Първия път телефонът предупреждава, че връзката не е поверителна (компютърът има собствен сертификат, не от фирма). Натисни „Разширени“ → „Продължи“. Файловете пак са криптирани."),
+
             ["section.browser"] = ("iPhone or any phone without the app", "iPhone или телефон без приложението"),
             ["browser.hint"] = ("Scan the code with the camera, or open this address in the phone's browser:", "Сканирай кода с камерата или отвори този адрес в браузъра на телефона:"),
 

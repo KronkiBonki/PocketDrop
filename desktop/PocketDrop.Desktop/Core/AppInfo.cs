@@ -9,7 +9,8 @@ namespace PocketDrop.Core
         /// <summary>Product name shown everywhere. Change it here (and in the Android strings) to rebrand.</summary>
         public const string AppName = "PocketDrop";
 
-        public const int ProtocolVersion = 1;
+        /// <summary>2 = encrypted (TLS / encrypted web API) and paired phones only. Version 1 phones can't connect.</summary>
+        public const int ProtocolVersion = 2;
         public const int DiscoveryPort = 45454;
         public const int TcpPort = 45455;
         public const int HttpPort = 45456;

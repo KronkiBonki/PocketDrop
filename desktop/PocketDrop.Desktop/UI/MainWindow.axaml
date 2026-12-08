@@ -46,6 +46,47 @@
                 </StackPanel>
             </Border>
 
+            <!-- Paired phones -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.pairing}" Classes="cardTitle" />
+                    <TextBlock Text="{core:T pair.hint}" Classes="hint" />
+
+                    <Border x:Name="CodePanel" Background="#EEF5FF" BorderBrush="{StaticResource Accent}" BorderThickness="1"
+                            CornerRadius="10" Padding="14,12" Margin="0,12,0,0" IsVisible="False">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel>
+                                <TextBlock x:Name="CodeText" FontSize="34" FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimary}" FontFamily="monospace" />
+                                <TextBlock x:Name="CodeHint" Classes="hint" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="{core:T pair.cancel}" Classes="secondary" VerticalAlignment="Center"
+                                    Margin="12,0,0,0" Click="OnStopPairing" />
+                        </Grid>
+                    </Border>
+
+                    <Button x:Name="PairButton" Content="{core:T pair.start}" Classes="primary" HorizontalAlignment="Left"
+                            Margin="0,12,0,0" Click="OnStartPairing" />
+
+                    <TextBlock x:Name="DevicesEmpty" Text="{core:T pair.none}" Classes="hint" Margin="0,10,0,0" />
+                    <ItemsControl x:Name="DeviceList" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="ui:DeviceItem">
+                                <Grid ColumnDefinitions="*,Auto" Margin="0,4">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{StaticResource TextPrimary}"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                        <TextBlock Text="{Binding Detail}" Classes="hint" TextWrapping="NoWrap" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="{core:T pair.remove}" Classes="secondary" Tag="{Binding Id}"
+                                            Click="OnRemoveDevice" Margin="8,0,0,0" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <!-- Receive folder -->
             <Border Classes="card">
                 <StackPanel>
@@ -79,6 +120,7 @@
                         <TextBlock Text="{core:T browser.hint}" Classes="hint" />
                         <TextBlock x:Name="UrlText" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Accent}"
                                    Margin="0,8,0,0" Cursor="Hand" PointerReleased="OnUrlClick" />
+                        <TextBlock Text="{core:T browser.certHint}" Classes="hint" Margin="0,8,0,0" />
                     </StackPanel>
                     <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="6"
                             BorderBrush="{StaticResource CardBorder}" BorderThickness="1">

@@ -19,11 +19,14 @@ namespace PocketDrop.Core
         {
             Settings = settings;
             Manager = new TransferManager(() => Settings, ui);
-            _handler = new StreamProtocolHandler(Manager, () => Settings);
+            Pairing = new PairingService();
+            _handler = new StreamProtocolHandler(Manager, () => Settings, Pairing);
         }
 
         public Settings Settings { get; }
         public TransferManager Manager { get; }
+        /// <summary>Paired phones and the "Pair a phone" code.</summary>
+        public PairingService Pairing { get; }
 
         public bool WifiRunning => _tcp != null;
         public string? WifiError { get; private set; }
@@ -104,7 +107,7 @@ namespace PocketDrop.Core
             RemoteError = null;
             try
             {
-                var web = new WebServer(Manager, () => Settings, wantLan, AppInfo.RemotePort, () => _tunnel?.Key);
+                var web = new WebServer(Manager, () => Settings, Pairing, wantLan, AppInfo.RemotePort, () => _tunnel?.Key);
                 await web.StartAsync();
                 _web = web;
                 return;
@@ -119,7 +122,7 @@ namespace PocketDrop.Core
             {
                 try
                 {
-                    var web = new WebServer(Manager, () => Settings, wantLan);
+                    var web = new WebServer(Manager, () => Settings, Pairing, wantLan);
                     await web.StartAsync();
                     _web = web;
                     RemoteError = Loc.F("error.port", AppInfo.RemotePort);
@@ -135,7 +138,7 @@ namespace PocketDrop.Core
             {
                 try
                 {
-                    var web = new WebServer(Manager, () => Settings, 0, AppInfo.RemotePort, () => _tunnel?.Key);
+                    var web = new WebServer(Manager, () => Settings, Pairing, 0, AppInfo.RemotePort, () => _tunnel?.Key);
                     await web.StartAsync();
                     _web = web;
                     return;

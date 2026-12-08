@@ -55,8 +55,11 @@ namespace PocketDrop.Transport
         /// <summary>Secret for this run; null while stopped.</summary>
         public string? Key { get; private set; }
         public string? PublicUrl { get; private set; }
-        /// <summary>The link for the phone: public address plus key.</summary>
-        public string? Link => PublicUrl == null || Key == null ? null : $"{PublicUrl}/?k={Key}";
+        /// <summary>
+        /// The link for the phone: public address plus key. The key is after '#', which browsers never send to the server,
+        /// so Cloudflare doesn't see it; the page uses it to encrypt everything it sends.
+        /// </summary>
+        public string? Link => PublicUrl == null || Key == null ? null : $"{PublicUrl}/#k={Key}";
         public string? Error { get; private set; }
 
         public event Action? Changed;
@@ -69,7 +72,7 @@ namespace PocketDrop.Transport
             lock (_gate)
             {
                 if (_loop != null) return;
-                Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+                Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
                 Error = null;
                 _cts = new CancellationTokenSource();
                 var token = _cts.Token;
