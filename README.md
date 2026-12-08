@@ -41,16 +41,17 @@ Get the latest files from **[Releases](../../releases)**:
 |---|---|
 | `PocketDrop-Setup-x.y.z.exe` | Windows 10 (1809+) / 11, 64‑bit: installer |
 | `PocketDrop-x.y.z-portable.zip` | Windows without installing |
+| `PocketDrop-x.y.z-linux-x64.tar.gz` | Linux, 64‑bit (one file, no .NET needed) |
 | `PocketDrop-x.y.z.apk` | Android 7.0+ |
-
-On Linux, run it from source for now (see [Building from source](#building-from-source)).
 
 ## How to use
 
 **On the PC**
 
 1. **Windows:** run the installer. It asks two things: *does this PC have Bluetooth?* and *where should received files go?*
-   **Linux:** start it with `dotnet run --project desktop/PocketDrop.Desktop`. Received files go to `~/Downloads/PocketDrop`.
+   **Linux:** unpack the `.tar.gz` and run `PocketDrop/PocketDrop` (or start it from source with
+   `dotnet run --project desktop/PocketDrop.Desktop`). Received files go to `~/Downloads/PocketDrop`. It can add
+   itself to autostart. The tray icon needs a desktop with tray support (KDE, XFCE…; on GNOME the AppIndicator extension).
 2. PocketDrop sits in the system tray. Click the tray icon to open the window (PC name, paired phones, QR code for
    iPhone, Bluetooth, receive folder, options).
 
@@ -134,7 +135,7 @@ cd android && ./gradlew assembleDebug
 
 On Windows, `tools\build-release.ps1 -Version 1.0.0` builds everything into `.\dist` (tests, installer, portable zip, APK).
 
-Every push makes GitHub Actions run the tests and build the Windows app and the APK; pushing a tag like `v1.0.0` also
+Every push makes GitHub Actions run the tests (on Windows and Linux) and build the Windows app, the Linux app and the APK; pushing a tag like `v1.0.0` also
 attaches them to a release ([.github/workflows/build.yml](.github/workflows/build.yml)).
 
 **Android signing:** without a key, release APKs are signed with a throwaway debug key, so a new build can't be
