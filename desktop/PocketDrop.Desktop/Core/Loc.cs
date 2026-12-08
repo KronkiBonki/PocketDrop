@@ -65,6 +65,13 @@ namespace PocketDrop.Core
             ["pair.browser"] = ("browser", "браузър"),
             ["pair.since"] = ("paired {0}", "сдвоен {0}"),
             ["pair.done"] = ("{0} is now paired with this PC.", "{0} вече е сдвоен с този компютър."),
+
+            ["outbox.send"] = ("Send files…", "Изпрати файлове…"),
+            ["outbox.pickTitle"] = ("Files to send to {0}", "Файлове за изпращане към {0}"),
+            ["outbox.waiting"] = ("Waiting for the phone: {0}. It gets them the next time PocketDrop is open on it.",
+                "Чакат телефона: {0}. Ще ги получи следващия път, когато PocketDrop е отворен на него."),
+            ["outbox.more"] = ("and {0} more", "и още {0}"),
+            ["outbox.cancel"] = ("Cancel", "Отказ"),
             ["browser.certHint"] = ("The first time, the phone warns that the connection isn't private (this PC has its own certificate, not one from a company). Tap Advanced → Continue. Your files are still encrypted.",
                 "Първия път телефонът предупреждава, че връзката не е поверителна (компютърът има собствен сертификат, не от фирма). Натисни „Разширени“ → „Продължи“. Файловете пак са криптирани."),
 

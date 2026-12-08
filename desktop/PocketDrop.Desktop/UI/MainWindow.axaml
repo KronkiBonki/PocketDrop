@@ -72,15 +72,29 @@
                     <ItemsControl x:Name="DeviceList" Margin="0,8,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="ui:DeviceItem">
-                                <Grid ColumnDefinitions="*,Auto" Margin="0,4">
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{StaticResource TextPrimary}"
-                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                                        <TextBlock Text="{Binding Detail}" Classes="hint" TextWrapping="NoWrap" />
-                                    </StackPanel>
-                                    <Button Grid.Column="1" Content="{core:T pair.remove}" Classes="secondary" Tag="{Binding Id}"
-                                            Click="OnRemoveDevice" Margin="8,0,0,0" />
-                                </Grid>
+                                <StackPanel Margin="0,4">
+                                    <Grid ColumnDefinitions="*,Auto,Auto">
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{StaticResource TextPrimary}"
+                                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{Binding Detail}" Classes="hint" TextWrapping="NoWrap" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="{core:T outbox.send}" Classes="secondary" Tag="{Binding Id}"
+                                                Click="OnSendToDevice" Margin="8,0,0,0" />
+                                        <Button Grid.Column="2" Content="{core:T pair.remove}" Classes="secondary" Tag="{Binding Id}"
+                                                Click="OnRemoveDevice" Margin="8,0,0,0" />
+                                    </Grid>
+                                    <Border IsVisible="{Binding HasWaiting}" Background="#EEF5FF" CornerRadius="8" Padding="10,6"
+                                            Margin="0,6,0,0">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="{Binding Waiting}" Classes="hint" TextWrapping="Wrap"
+                                                       VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Content="{core:T outbox.cancel}" Classes="secondary"
+                                                    Tag="{Binding Id}" Click="OnCancelOutbox" Margin="8,0,0,0"
+                                                    VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

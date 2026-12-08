@@ -39,6 +39,7 @@ namespace PocketDrop.Tests
         private readonly string _state;
         private readonly Settings _settings;
         private readonly PairingService _pairing;
+        private readonly Outbox _outbox;
 
         public TransferTests()
         {
@@ -47,6 +48,7 @@ namespace PocketDrop.Tests
             Directory.CreateDirectory(_state);
             Identity.UseForTests(Path.Combine(_state, "identity.pfx"));
             _pairing = new PairingService(Path.Combine(_state, "devices.json"));
+            _outbox = new Outbox(Path.Combine(_state, "outbox.json"));
         }
 
         public void Dispose()
@@ -67,9 +69,113 @@ namespace PocketDrop.Tests
         private TcpTransport StartTcp(TransferManager manager, out int port)
         {
             port = FreePort();
-            var tcp = new TcpTransport(new StreamProtocolHandler(manager, () => _settings, _pairing), port);
+            var tcp = new TcpTransport(new StreamProtocolHandler(manager, () => _settings, _pairing, _outbox), port);
             tcp.Start();
             return tcp;
+        }
+
+        // ---- PC → phone (outbox) --------------------------------------------------------------------
+
+        private static async Task<byte[]> ReadBytesAsync(Stream s, long count)
+        {
+            var buffer = new byte[count];
+            var offset = 0;
+            while (offset < count)
+            {
+                var read = await s.ReadAsync(buffer.AsMemory(offset));
+                Assert.True(read > 0, "The PC closed the connection.");
+                offset += read;
+            }
+            return buffer;
+        }
+
+        [Fact]
+        public async Task Outbox_files_are_listed_downloaded_resumed_and_removed()
+        {
+            var ui = new FakeUi();
+            var manager = new TransferManager(() => _settings, ui);
+            using var tcp = StartTcp(manager, out var port);
+            _pairing.StartWithCode(Code);
+
+            var src = Path.Combine(_state, "to-phone");
+            Directory.CreateDirectory(src);
+            var photo = Path.Combine(src, "Снимка 1.jpg");
+            var video = Path.Combine(src, "video.mp4");
+            var photoBytes = Encoding.UTF8.GetBytes("pretend this is a photo");
+            var videoBytes = new byte[2_000_000];
+            new Random(3).NextBytes(videoBytes);
+            File.WriteAllBytes(photo, photoBytes);
+            File.WriteAllBytes(video, videoBytes);
+
+            // Folders and missing files are skipped; the other phone's file stays hidden from phone-1.
+            Assert.Equal(2, _outbox.Add("phone-1", new[] { photo, video, src, Path.Combine(src, "nope.txt") }).Count);
+            var forOther = _outbox.Add("phone-2", new[] { photo }).Single();
+
+            await using (var stranger = new StreamTestClient("phone-1"))
+            {
+                await stranger.ConnectAsync(port);
+                await stranger.SendAsync(new { type = "outbox" }); // not logged in
+                Assert.Equal("not_paired", (string?)(await stranger.ReceiveAsync())["message"]);
+            }
+
+            byte[] secret;
+            await using (var p = new StreamTestClient("phone-1"))
+            {
+                await p.ConnectAsync(port);
+                secret = (await p.PairAsync(Code))!;
+                Assert.NotNull(secret);
+            }
+
+            await using (var p = new StreamTestClient("phone-1"))
+            {
+                await p.ConnectAsync(port);
+                Assert.True(await p.AuthAsync(secret));
+
+                await p.SendAsync(new { type = "outbox" });
+                var list = await p.ReceiveAsync();
+                Assert.Equal("outbox", (string?)list["type"]);
+                var files = list["files"]!.AsArray();
+                Assert.Equal(2, files.Count);
+                Assert.Equal("Снимка 1.jpg", (string?)files[0]!["name"]);
+                Assert.Equal(photoBytes.Length, (long)files[0]!["size"]!);
+                Assert.Equal(videoBytes.Length, (long)files[1]!["size"]!);
+                var photoId = (string)files[0]!["id"]!;
+                var videoId = (string)files[1]!["id"]!;
+
+                // Whole file.
+                await p.SendAsync(new { type = "get", id = photoId, offset = 0 });
+                var head = await p.ReceiveAsync();
+                Assert.Equal("file", (string?)head["type"]);
+                Assert.Equal("Снимка 1.jpg", (string?)head["name"]);
+                Assert.Equal(photoBytes.Length, (long)head["size"]!);
+                Assert.Equal(photoBytes, await ReadBytesAsync(p.S, photoBytes.Length));
+
+                // Continue an interrupted download from byte 1 000 000.
+                await p.SendAsync(new { type = "get", id = videoId, offset = 1_000_000 });
+                head = await p.ReceiveAsync();
+                Assert.Equal(1_000_000, (long)head["offset"]!);
+                Assert.Equal(videoBytes[1_000_000..], await ReadBytesAsync(p.S, videoBytes.Length - 1_000_000));
+
+                // Unknown ids, the other phone's file and a bad offset get nothing.
+                await p.SendAsync(new { type = "get", id = "nope" });
+                Assert.Equal("not_found", (string?)(await p.ReceiveAsync())["reason"]);
+                await p.SendAsync(new { type = "get", id = forOther.Id });
+                Assert.Equal("not_found", (string?)(await p.ReceiveAsync())["reason"]);
+                await p.SendAsync(new { type = "get", id = videoId, offset = videoBytes.Length + 1 });
+                Assert.Equal("invalid", (string?)(await p.ReceiveAsync())["reason"]);
+
+                // Saved on the phone: gone from the list. A deleted file disappears too.
+                await p.SendAsync(new { type = "got", id = photoId });
+                Assert.Equal("got_ok", (string?)(await p.ReceiveAsync())["type"]);
+                File.Delete(video);
+                await p.SendAsync(new { type = "outbox" });
+                Assert.Empty((await p.ReceiveAsync())["files"]!.AsArray());
+            }
+
+            // The list is saved: only the other phone's file is left, also after a restart.
+            Assert.Equal(new[] { forOther.Id }, new Outbox(Path.Combine(_state, "outbox.json")).Items.Select(i => i.Id));
+            _outbox.RemoveForDevice("phone-2");
+            Assert.Empty(new Outbox(Path.Combine(_state, "outbox.json")).Items);
         }
 
         // ---- Pairing math -------------------------------------------------------------------------

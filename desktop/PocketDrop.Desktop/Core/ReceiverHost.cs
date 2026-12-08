@@ -20,13 +20,17 @@ namespace PocketDrop.Core
             Settings = settings;
             Manager = new TransferManager(() => Settings, ui);
             Pairing = new PairingService();
-            _handler = new StreamProtocolHandler(Manager, () => Settings, Pairing);
+            Outbox = new Outbox();
+            Pairing.Unpaired += Outbox.RemoveForDevice;
+            _handler = new StreamProtocolHandler(Manager, () => Settings, Pairing, Outbox);
         }
 
         public Settings Settings { get; }
         public TransferManager Manager { get; }
         /// <summary>Paired phones and the "Pair a phone" code.</summary>
         public PairingService Pairing { get; }
+        /// <summary>Files waiting for a phone to fetch them (sending from the PC to a phone).</summary>
+        public Outbox Outbox { get; }
 
         public bool WifiRunning => _tcp != null;
         public string? WifiError { get; private set; }

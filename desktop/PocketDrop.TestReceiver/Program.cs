@@ -23,7 +23,11 @@ var pairing = new PairingService(Path.Combine(state, "devices.json"));
 var code = Environment.GetEnvironmentVariable("POCKETDROP_PAIR_CODE") ?? "123456";
 pairing.StartWithCode(code);
 pairing.Paired += d => { Console.WriteLine($"PAIRED {d.Name}"); pairing.StartWithCode(code); };
-var handler = new StreamProtocolHandler(manager, () => settings, pairing);
+// POCKETDROP_OUTBOX_FILE=<path>: every phone that pairs gets this file in its outbox (for the Android end-to-end test).
+var outbox = new Outbox(Path.Combine(state, "outbox.json"));
+var outboxFile = Environment.GetEnvironmentVariable("POCKETDROP_OUTBOX_FILE");
+if (!string.IsNullOrEmpty(outboxFile)) pairing.Paired += d => outbox.Add(d.Id, new[] { outboxFile });
+var handler = new StreamProtocolHandler(manager, () => settings, pairing, outbox);
 
 // POCKETDROP_REMOTE_KEY=<32 hex> POCKETDROP_REMOTE_PORT=<port>: only the key-protected port a tunnel would use.
 var remoteKey = Environment.GetEnvironmentVariable("POCKETDROP_REMOTE_KEY");

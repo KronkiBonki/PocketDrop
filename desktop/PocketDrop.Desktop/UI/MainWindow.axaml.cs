@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using PocketDrop.Core;
 using QRCoder;
@@ -17,8 +18,11 @@ namespace PocketDrop.UI
     /// <summary>One row of "Recent drops".</summary>
     public sealed record RecentItem(string Name, string Detail);
 
-    /// <summary>One row of "Paired phones".</summary>
-    public sealed record DeviceItem(string Id, string Name, string Detail);
+    /// <summary>One row of "Paired phones". <see cref="Waiting"/>: files the PC is sending it that it has not fetched yet.</summary>
+    public sealed record DeviceItem(string Id, string Name, string Detail, string Waiting)
+    {
+        public bool HasWaiting => Waiting.Length > 0;
+    }
 
     public partial class MainWindow : Window
     {
@@ -64,6 +68,8 @@ namespace PocketDrop.UI
             Closed += (_, _) => host.StatusChanged -= OnHostStatusChanged;
             host.Pairing.Changed += OnPairingChanged;
             Closed += (_, _) => host.Pairing.Changed -= OnPairingChanged;
+            host.Outbox.Changed += OnPairingChanged;
+            Closed += (_, _) => host.Outbox.Changed -= OnPairingChanged;
             _codeTimer.Tick += (_, _) => RefreshPairing();
             Closed += (_, _) => _codeTimer.Stop();
             if (Application.Current is App app)
@@ -125,10 +131,12 @@ namespace PocketDrop.UI
                 _codeTimer.Stop();
             }
 
+            var outbox = _host.Outbox.Items;
             var devices = pairing.Devices
                 .OrderByDescending(d => d.LastSeenUtc ?? d.PairedUtc)
                 .Select(d => new DeviceItem(d.Id, d.Name,
-                    Loc.T(d.Kind == "browser" ? "pair.browser" : "pair.app") + " · " + Loc.F("pair.since", d.PairedUtc.ToLocalTime().ToString("d"))))
+                    Loc.T(d.Kind == "browser" ? "pair.browser" : "pair.app") + " · " + Loc.F("pair.since", d.PairedUtc.ToLocalTime().ToString("d")),
+                    WaitingText(outbox.Where(i => i.DeviceId == d.Id).Select(i => i.Name).ToList())))
                 .ToList();
             DeviceList.ItemsSource = devices;
             DevicesEmpty.IsVisible = devices.Count == 0;
@@ -149,6 +157,43 @@ namespace PocketDrop.UI
         private void OnRemoveDevice(object? sender, RoutedEventArgs e)
         {
             if (sender is Control { Tag: string id }) _host.Pairing.Remove(id);
+        }
+
+        // ---- Sending to a phone (outbox) ---------------------------------------------------
+
+        /// <summary>"Waiting for the phone: a.jpg, b.jpg and 3 more", or "" when nothing is waiting.</summary>
+        private static string WaitingText(System.Collections.Generic.IReadOnlyList<string> names)
+        {
+            if (names.Count == 0) return "";
+            var shown = string.Join(", ", names.Take(3));
+            if (names.Count > 3) shown += " " + Loc.F("outbox.more", names.Count - 3);
+            return Loc.F("outbox.waiting", shown);
+        }
+
+        private async void OnSendToDevice(object? sender, RoutedEventArgs e)
+        {
+            if (sender is not Control { Tag: string id }) return;
+            var device = _host.Pairing.Find(id);
+            if (device == null) return;
+            try
+            {
+                var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = Loc.F("outbox.pickTitle", device.Name),
+                    AllowMultiple = true,
+                });
+                var paths = picked.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
+                if (paths.Count > 0) _host.Outbox.Add(device.Id, paths);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Could not pick files to send", ex);
+            }
+        }
+
+        private void OnCancelOutbox(object? sender, RoutedEventArgs e)
+        {
+            if (sender is Control { Tag: string id }) _host.Outbox.RemoveForDevice(id);
         }
 
         // ---- Updates -----------------------------------------------------------------------

@@ -49,6 +49,8 @@ namespace PocketDrop.Core
         public event Action? Changed;
         /// <summary>A phone was just paired (name).</summary>
         public event Action<PairedDevice>? Paired;
+        /// <summary>A phone was removed (id).</summary>
+        public event Action<string>? Unpaired;
 
         public IReadOnlyList<PairedDevice> Devices { get { lock (_gate) return _devices.ToList(); } }
 
@@ -107,6 +109,7 @@ namespace PocketDrop.Core
             Save();
             Log.Info($"Unpaired {id}");
             Changed?.Invoke();
+            Unpaired?.Invoke(id);
         }
 
         public void Touch(PairedDevice device)

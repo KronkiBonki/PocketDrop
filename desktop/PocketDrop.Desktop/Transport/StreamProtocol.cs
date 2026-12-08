@@ -57,7 +57,7 @@ namespace PocketDrop.Transport
     /// <summary>
     /// Serves one phone connection (TCP or Bluetooth) using the stream protocol.
     /// The phone must log in with its pairing (auth) or pair now with the code shown on the PC (pair_start/pair_confirm)
-    /// before it can list folders or offer files. See docs/PROTOCOL.md.
+    /// before it can list folders, offer files or fetch files the PC is sending it (outbox/get/got). See docs/PROTOCOL.md.
     /// </summary>
     public sealed class StreamProtocolHandler
     {
@@ -66,12 +66,14 @@ namespace PocketDrop.Transport
         private readonly TransferManager _manager;
         private readonly Func<Settings> _settings;
         private readonly PairingService _pairing;
+        private readonly Outbox _outbox;
 
-        public StreamProtocolHandler(TransferManager manager, Func<Settings> settings, PairingService pairing)
+        public StreamProtocolHandler(TransferManager manager, Func<Settings> settings, PairingService pairing, Outbox outbox)
         {
             _manager = manager;
             _settings = settings;
             _pairing = pairing;
+            _outbox = outbox;
         }
 
         /// <param name="binding">
@@ -203,6 +205,36 @@ namespace PocketDrop.Transport
                             await HandleOfferAsync(msg, input, output, transport, paired.Name, abort, ct);
                             break;
 
+                        // ---- Files the PC is sending to this phone ----
+
+                        case "outbox":
+                            if (paired == null)
+                            {
+                                await Frames.WriteAsync(output, new { type = "error", message = "not_paired" }, ct);
+                                return;
+                            }
+                            await Frames.WriteAsync(output, new { type = "outbox", files = _outbox.For(paired.Id) }, ct);
+                            break;
+
+                        case "get":
+                            if (paired == null)
+                            {
+                                await Frames.WriteAsync(output, new { type = "error", message = "not_paired" }, ct);
+                                return;
+                            }
+                            await HandleGetAsync(msg, output, paired, ct);
+                            break;
+
+                        case "got":
+                            if (paired == null)
+                            {
+                                await Frames.WriteAsync(output, new { type = "error", message = "not_paired" }, ct);
+                                return;
+                            }
+                            _outbox.MarkDelivered(paired.Id, (string?)msg["id"]);
+                            await Frames.WriteAsync(output, new { type = "got_ok" }, ct);
+                            break;
+
                         default:
                             await Frames.WriteAsync(output, new { type = "error", message = $"unknown type '{type}'" }, ct);
                             break;
@@ -267,6 +299,59 @@ namespace PocketDrop.Transport
                         ? "The phone disconnected."
                         : ex.Message);
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Sends one outbox file: {type:"file", id, name, size, offset, modified} and then exactly size - offset raw bytes.
+        /// offset lets the phone continue an interrupted download.
+        /// </summary>
+        private async Task HandleGetAsync(JsonObject msg, Stream output, PairedDevice device, CancellationToken ct)
+        {
+            var item = _outbox.Find(device.Id, (string?)msg["id"]);
+            FileStream? file = null;
+            if (item != null)
+            {
+                try
+                {
+                    file = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                        1 << 16, useAsync: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Info($"Outbox: cannot open \"{item.Path}\": {ex.Message}");
+                }
+            }
+            if (item == null || file == null)
+            {
+                await Frames.WriteAsync(output, new { type = "get_error", reason = "not_found" }, ct);
+                return;
+            }
+
+            await using (file)
+            {
+                var size = file.Length;
+                var offset = msg["offset"] is JsonValue v && v.TryGetValue<long>(out var o) ? o : 0;
+                if (offset < 0 || offset > size)
+                {
+                    await Frames.WriteAsync(output, new { type = "get_error", reason = "invalid" }, ct);
+                    return;
+                }
+                var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(item.Path)).ToUnixTimeMilliseconds();
+                await Frames.WriteAsync(output, new { type = "file", id = item.Id, name = item.Name, size, offset, modified }, ct);
+
+                file.Position = offset;
+                var buffer = new byte[256 * 1024];
+                var remaining = size - offset;
+                while (remaining > 0)
+                {
+                    var read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), ct);
+                    // The file got shorter while sending: the phone would wait forever, so hang up.
+                    if (read <= 0) throw new IOException($"\"{item.Name}\" changed while it was being sent.");
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                    remaining -= read;
+                }
+                await output.FlushAsync(ct);
             }
         }
 
