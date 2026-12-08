@@ -27,6 +27,7 @@ pairing.Paired += d => { Console.WriteLine($"PAIRED {d.Name}"); pairing.StartWit
 var outbox = new Outbox(Path.Combine(state, "outbox.json"));
 var outboxFile = Environment.GetEnvironmentVariable("POCKETDROP_OUTBOX_FILE");
 if (!string.IsNullOrEmpty(outboxFile)) pairing.Paired += d => outbox.Add(d.Id, new[] { outboxFile });
+outbox.Delivered += (deviceId, item) => Console.WriteLine($"DELIVERED {item.Name} to {deviceId}");
 var handler = new StreamProtocolHandler(manager, () => settings, pairing, outbox);
 
 // POCKETDROP_REMOTE_KEY=<32 hex> POCKETDROP_REMOTE_PORT=<port>: only the key-protected port a tunnel would use.
