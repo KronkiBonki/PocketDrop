@@ -70,4 +70,19 @@
     <string name="err_unreachable">Make sure PocketDrop is running on the PC. For Wi-Fi, both must be on the same network; for Bluetooth, the PC must be paired and have Bluetooth enabled in PocketDrop.</string>
     <string name="err_failed_title">Transfer interrupted</string>
     <string name="err_failed">The connection to the PC was lost. Files that finished are saved on the PC.</string>
+
+    <string name="pair_title">Pair with %1$s</string>
+    <string name="pair_text">On the PC, click “Pair a phone” and type the 6-digit code shown there. You only need to do this once.</string>
+    <string name="pair_changed">This PC\'s identity has changed since you paired. That is normal if PocketDrop was reinstalled on it. If not, someone may be pretending to be your PC: only continue with the code shown on your own PC\'s screen.</string>
+    <string name="pair_code">Code</string>
+    <string name="pair">Pair</string>
+    <string name="pairing_now">Pairing…</string>
+    <string name="pair_err_wrong_code">Wrong code. Check the code on the PC and try again.</string>
+    <string name="pair_err_not_pairing">The PC is not showing a code. Click “Pair a phone” on the PC first (the code is valid for 2 minutes).</string>
+    <string name="pair_err_too_many">Too many wrong tries. Click “Pair a phone” on the PC to get a new code.</string>
+    <string name="pair_err_failed">Could not reach the PC. Try again.</string>
+    <string name="err_pc_too_old_title">Update the PC app</string>
+    <string name="err_pc_too_old">PocketDrop on the PC is too old for this app. Install the latest version on the PC.</string>
+    <string name="err_not_trusted_title">PC not trusted</string>
+    <string name="err_not_trusted">The PC could not prove it is the one you paired with. Nothing was sent.</string>
 </resources>

@@ -69,4 +69,19 @@
     <string name="err_unreachable">Провери дали PocketDrop работи на компютъра. За Wi-Fi двете устройства трябва да са в една мрежа; за Bluetooth компютърът трябва да е сдвоен и Bluetooth да е включен в PocketDrop.</string>
     <string name="err_failed_title">Прехвърлянето прекъсна</string>
     <string name="err_failed">Връзката с компютъра прекъсна. Завършените файлове са записани на компютъра.</string>
+
+    <string name="pair_title">Сдвояване с %1$s</string>
+    <string name="pair_text">На компютъра натисни „Сдвои телефон“ и въведи 6-цифрения код, който се показва там. Това се прави само веднъж.</string>
+    <string name="pair_changed">Самоличността на този компютър се е променила, откакто го сдвои. Това е нормално, ако PocketDrop е преинсталиран на него. Ако не е, някой може да се представя за твоя компютър: продължи само с кода от екрана на собствения си компютър.</string>
+    <string name="pair_code">Код</string>
+    <string name="pair">Сдвои</string>
+    <string name="pairing_now">Сдвояване…</string>
+    <string name="pair_err_wrong_code">Грешен код. Провери кода на компютъра и опитай пак.</string>
+    <string name="pair_err_not_pairing">Компютърът не показва код. Първо натисни „Сдвои телефон“ на компютъра (кодът важи 2 минути).</string>
+    <string name="pair_err_too_many">Твърде много грешни опити. Натисни „Сдвои телефон“ на компютъра за нов код.</string>
+    <string name="pair_err_failed">Няма връзка с компютъра. Опитай пак.</string>
+    <string name="err_pc_too_old_title">Обнови приложението на компютъра</string>
+    <string name="err_pc_too_old">PocketDrop на компютъра е твърде стар за това приложение. Инсталирай най-новата версия на компютъра.</string>
+    <string name="err_not_trusted_title">Компютърът не е доверен</string>
+    <string name="err_not_trusted">Компютърът не успя да докаже, че е този, с който си сдвоен. Нищо не е изпратено.</string>
 </resources>

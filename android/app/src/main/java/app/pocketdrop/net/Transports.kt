@@ -19,9 +19,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.Socket
 import java.net.SocketTimeoutException
 
 /** A PC the phone can send to. */
@@ -38,15 +36,19 @@ sealed interface Target {
     }
 }
 
-private class SocketConnection(private val socket: Socket) : Connection {
-    override val input: InputStream = socket.getInputStream().buffered(64 * 1024)
-    override val output: OutputStream = BufferedOutputStream(socket.getOutputStream(), 256 * 1024)
-    override fun close() = try { socket.close() } catch (_: Exception) {}
+private class TlsConnection(private val opened: Tls.Opened) : Connection {
+    override val input: InputStream = opened.socket.getInputStream().buffered(64 * 1024)
+    override val output: OutputStream = BufferedOutputStream(opened.socket.getOutputStream(), 256 * 1024)
+    override val binding get() = opened.binding
+    override val fingerprint get() = opened.fingerprint
+    override fun close() = try { opened.socket.close() } catch (_: Exception) {}
 }
 
 private class BluetoothConnection(private val socket: BluetoothSocket) : Connection {
     override val input: InputStream = socket.inputStream.buffered(16 * 1024)
     override val output: OutputStream = BufferedOutputStream(socket.outputStream, 64 * 1024)
+    override val binding get() = "bluetooth"
+    override val fingerprint: String? get() = null
     override fun close() = try { socket.close() } catch (_: Exception) {}
 }
 
@@ -56,24 +58,18 @@ object Connector {
     /** Long enough for the person at the PC to read the dialog (the PC gives up after 2 minutes). */
     private const val READ_TIMEOUT_MS = 150_000
 
-    suspend fun open(context: Context, target: Target): Connection = withContext(Dispatchers.IO) {
-        when (target) {
-            is Target.Wifi -> {
-                val socket = Socket()
-                try {
-                    socket.tcpNoDelay = true
-                    socket.sendBufferSize = 1 shl 20
-                    socket.connect(InetSocketAddress(target.host, target.port), CONNECT_TIMEOUT_MS)
-                    socket.soTimeout = READ_TIMEOUT_MS
-                    SocketConnection(socket)
-                } catch (e: Exception) {
-                    socket.close()
-                    throw e
-                }
+    /**
+     * @param pinnedFingerprint for Wi-Fi: the PC certificate fingerprint saved when it was paired, or null if it is
+     *   not paired yet. A different certificate throws [PcIdentityChangedException].
+     */
+    suspend fun open(context: Context, target: Target, pinnedFingerprint: String? = null): Connection =
+        withContext(Dispatchers.IO) {
+            when (target) {
+                is Target.Wifi -> TlsConnection(
+                    Tls.connect(target.host, target.port, pinnedFingerprint, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS))
+                is Target.Bluetooth -> openBluetooth(context, target)
             }
-            is Target.Bluetooth -> openBluetooth(context, target)
         }
-    }
 
     @SuppressLint("MissingPermission")
     private fun openBluetooth(context: Context, target: Target.Bluetooth): Connection {

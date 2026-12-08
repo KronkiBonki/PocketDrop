@@ -13,7 +13,7 @@ import java.util.UUID
 /** Constants shared with the PC app. See docs/PROTOCOL.md. */
 object PocketDrop {
     const val APP = "PocketDrop"
-    const val PROTOCOL_VERSION = 1
+    const val PROTOCOL_VERSION = 2
     const val DISCOVERY_PORT = 45454
     const val TCP_PORT = 45455
     const val HTTP_PORT = 45456
@@ -55,6 +55,12 @@ object Frames {
 interface Connection : Closeable {
     val input: InputStream
     val output: OutputStream
+
+    /** Mixed into the pairing and login proofs: "tls:<PC certificate fingerprint>" (Wi-Fi) or "bluetooth". */
+    val binding: String
+
+    /** The PC's certificate fingerprint (Wi-Fi), or null (Bluetooth). */
+    val fingerprint: String?
 }
 
 data class RemoteFolder(val name: String, val files: Int)
@@ -74,20 +80,112 @@ sealed interface SendPhase {
     data class Sending(val folder: String) : SendPhase
 }
 
+/** The PC's answer to hello. [id] is stable per PC: pairings are saved under it. */
+data class PcHello(val name: String, val id: String, val challenge: String)
+
+/** The PC runs an older PocketDrop without pairing; it must be updated. */
+class PcTooOldException : IOException("The PC app is too old. Update PocketDrop on the PC.")
+
+/** The PC could not prove it knows the pairing secret: not the PC this phone paired with. */
+class PcNotTrustedException : IOException("The PC could not prove it is the one this phone paired with.")
+
+sealed interface LoginResult {
+    data object Ok : LoginResult
+    /** The PC does not know this phone (never paired, or removed on the PC). Pair again. */
+    data object NotPaired : LoginResult
+    /** The PC has a different secret for this phone. It hangs up: connect again and pair. */
+    data object Refused : LoginResult
+}
+
+sealed interface PairResult {
+    /** [secret] must be saved for this PC, together with the connection's fingerprint. */
+    class Paired(val secret: ByteArray, val pcName: String) : PairResult
+    data object WrongCode : PairResult
+    /** The PC is not showing a code (press "Pair a phone" on the PC first) or the code expired. */
+    data object NotPairing : PairResult
+    /** Too many wrong attempts for this code: make a new one on the PC. */
+    data object TooMany : PairResult
+}
+
 /**
  * Talks the stream protocol over a [Connection]. Blocking: call it from a background thread.
  * Closing the connection from another thread aborts any call in progress.
+ *
+ * Order: [hello], then [login] with a saved pairing secret or [pair] with the code shown on the PC,
+ * then [listFolders] / [send].
+ *
+ * @param phoneId stable random id of this phone; the PC saves pairings under it.
  */
-class SenderClient(private val conn: Connection, private val deviceName: String) {
+class SenderClient(private val conn: Connection, private val deviceName: String, private val phoneId: String) {
+    private var pc: PcHello? = null
 
-    /** @return the PC's display name. */
-    fun hello(): String {
+    fun hello(): PcHello {
         Frames.write(conn.output, JSONObject()
             .put("type", "hello")
             .put("v", PocketDrop.PROTOCOL_VERSION)
-            .put("device", deviceName))
+            .put("device", deviceName)
+            .put("id", phoneId))
         val reply = expect("hello")
-        return reply.optString("name", "PC")
+        val challenge = reply.optString("challenge")
+        val id = reply.optString("id")
+        if (reply.optInt("v", 1) < PocketDrop.PROTOCOL_VERSION || challenge.isEmpty() || id.isEmpty())
+            throw PcTooOldException()
+        return PcHello(reply.optString("name", "PC"), id, challenge).also { pc = it }
+    }
+
+    /** Logs in with the secret saved when this phone paired with the PC. */
+    fun login(secret: ByteArray): LoginResult {
+        val hello = pc ?: throw IllegalStateException("Call hello() first.")
+        val proof = Spake2.hex(Spake2.authProof(secret, hello.challenge, conn.binding))
+        Frames.write(conn.output, JSONObject().put("type", "auth").put("id", phoneId).put("proof", proof))
+        val reply = Frames.read(conn.input) ?: throw EOFException("The PC closed the connection.")
+        return when (reply.optString("type")) {
+            "auth_ok" -> {
+                val expected = Spake2.authServerProof(secret, hello.challenge, conn.binding, proof)
+                if (!Spake2.hexEquals(expected, reply.optString("proof"))) throw PcNotTrustedException()
+                LoginResult.Ok
+            }
+            "auth_error" -> when (reply.optString("reason")) {
+                "not_paired" -> LoginResult.NotPaired
+                "bad_proof" -> LoginResult.Refused
+                else -> throw IOException("Login failed: ${reply.optString("reason")}")
+            }
+            else -> throw IOException("Unexpected reply: ${reply.optString("type")}")
+        }
+    }
+
+    /** Pairs with the 6-digit [code] the PC shows. After WrongCode the PC hangs up: connect again to retry. */
+    fun pair(code: String): PairResult {
+        val hello = pc ?: throw IllegalStateException("Call hello() first.")
+        val w = Spake2.passwordScalar(code.trim())
+        val x = Spake2.randomScalar()
+        val xMsg = Spake2.clientMessage(x, w)
+        Frames.write(conn.output, JSONObject().put("type", "pair_start").put("x", Spake2.toHex(xMsg)))
+
+        val reply = Frames.read(conn.input) ?: throw EOFException("The PC closed the connection.")
+        when (reply.optString("type")) {
+            "pair_reply" -> Unit
+            "pair_error" -> return when (reply.optString("reason")) {
+                "not_pairing" -> PairResult.NotPairing
+                "too_many" -> PairResult.TooMany
+                else -> throw IOException("Pairing failed: ${reply.optString("reason")}")
+            }
+            else -> throw IOException("Unexpected reply: ${reply.optString("type")}")
+        }
+        val yMsg = Spake2.parseElement(reply.optString("y"))
+        val k = Spake2.clientSharedKey(x, w, yMsg)
+        val keys = Spake2.deriveKeys(phoneId, hello.id, xMsg, yMsg, k, w, conn.binding)
+
+        // A different code (or someone in the middle) gives a different confirm. Don't send ours then.
+        if (!Spake2.hexEquals(keys.serverConfirm, reply.optString("confirm"))) return PairResult.WrongCode
+
+        Frames.write(conn.output, JSONObject().put("type", "pair_confirm").put("confirm", Spake2.hex(keys.clientConfirm)))
+        val done = Frames.read(conn.input) ?: throw EOFException("The PC closed the connection.")
+        return when (done.optString("type")) {
+            "paired" -> PairResult.Paired(keys.secret, done.optString("name", hello.name))
+            "pair_error" -> PairResult.WrongCode
+            else -> throw IOException("Unexpected reply: ${done.optString("type")}")
+        }
     }
 
     fun listFolders(): List<RemoteFolder> {

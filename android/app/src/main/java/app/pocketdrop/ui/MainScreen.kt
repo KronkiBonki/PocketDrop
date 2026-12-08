@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -71,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,6 +90,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pocketdrop.MainViewModel
 import app.pocketdrop.PickedFile
 import app.pocketdrop.R
+import app.pocketdrop.PairingPrompt
 import app.pocketdrop.SendState
 import app.pocketdrop.TransportKind
 import app.pocketdrop.UiState
@@ -186,6 +189,7 @@ fun MainScreen(vm: MainViewModel) {
     if (state.send !is SendState.Idle) {
         SendDialog(state.send, onCancel = vm::cancelSend, onDismiss = vm::dismissResult)
     }
+    state.pairing?.let { PairingDialog(it, onSubmit = vm::submitPairingCode, onCancel = vm::cancelPairing) }
 }
 
 // ---- Cards ---------------------------------------------------------------------------------
@@ -483,6 +487,62 @@ private fun Hint(text: String) {
     )
 }
 
+// ---- Pairing dialog ------------------------------------------------------------------------
+
+@Composable
+private fun PairingDialog(prompt: PairingPrompt, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
+    var code by rememberSaveable { mutableStateOf("") }
+    val ready = code.length == 6 && !prompt.busy
+    AlertDialog(
+        onDismissRequest = { if (!prompt.busy) onCancel() },
+        title = { Text(stringResource(R.string.pair_title, prompt.pcName)) },
+        text = {
+            Column {
+                if (prompt.changed) {
+                    Text(stringResource(R.string.pair_changed), style = MaterialTheme.typography.bodyMedium,
+                        color = Danger)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Text(stringResource(R.string.pair_text), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { v -> code = v.filter { it.isDigit() }.take(6) },
+                    singleLine = true,
+                    enabled = !prompt.busy,
+                    label = { Text(stringResource(R.string.pair_code)) },
+                    placeholder = { Text("123456") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    isError = prompt.error != null,
+                )
+                val error = when (prompt.error) {
+                    null -> null
+                    "wrong_code" -> stringResource(R.string.pair_err_wrong_code)
+                    "not_pairing" -> stringResource(R.string.pair_err_not_pairing)
+                    "too_many" -> stringResource(R.string.pair_err_too_many)
+                    else -> stringResource(R.string.pair_err_failed)
+                }
+                if (error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = Danger)
+                }
+                if (prompt.busy) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(R.string.pairing_now), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSubmit(code) }, enabled = ready) { Text(stringResource(R.string.pair)) }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
 // ---- Send dialog ---------------------------------------------------------------------------
 
 @Composable
@@ -596,6 +656,8 @@ private fun failureText(reason: String): Pair<String, String> = when (reason) {
     "timeout" -> stringResource(R.string.err_timeout_title) to stringResource(R.string.err_timeout)
     "no_space" -> stringResource(R.string.err_space_title) to stringResource(R.string.err_space)
     "unreachable" -> stringResource(R.string.err_unreachable_title) to stringResource(R.string.err_unreachable)
+    "pc_too_old" -> stringResource(R.string.err_pc_too_old_title) to stringResource(R.string.err_pc_too_old)
+    "not_trusted" -> stringResource(R.string.err_not_trusted_title) to stringResource(R.string.err_not_trusted)
     else -> stringResource(R.string.err_failed_title) to stringResource(R.string.err_failed)
 }
 

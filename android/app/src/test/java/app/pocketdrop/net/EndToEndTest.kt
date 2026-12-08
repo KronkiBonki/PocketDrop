@@ -10,7 +10,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.Socket
 import kotlin.random.Random
 
 /**
@@ -27,11 +26,13 @@ class EndToEndTest {
     private val host = System.getenv("POCKETDROP_E2E_HOST") ?: "127.0.0.1"
 
     private fun connect(): Connection {
-        val socket = Socket(host, PocketDrop.TCP_PORT)
+        val opened = Tls.connect(host, PocketDrop.TCP_PORT, null, 6000, 30_000)
         return object : Connection {
-            override val input: InputStream = socket.getInputStream().buffered()
-            override val output: OutputStream = socket.getOutputStream().buffered()
-            override fun close() = socket.close()
+            override val input: InputStream = opened.socket.getInputStream().buffered()
+            override val output: OutputStream = opened.socket.getOutputStream().buffered()
+            override val binding = opened.binding
+            override val fingerprint: String? = opened.fingerprint
+            override fun close() = opened.socket.close()
         }
     }
 
@@ -55,8 +56,8 @@ class EndToEndTest {
         val folderName = "E2E " + System.currentTimeMillis()
 
         connect().use { conn ->
-            val client = SenderClient(conn, "JUnit Phone")
-            assertEquals("E2E-PC", client.hello())
+            val client = SenderClient(conn, "JUnit Phone", "junit-phone")
+            assertEquals("E2E-PC", client.hello().name)
 
             var lastProgress = 0L
             val phases = mutableListOf<SendPhase>()
@@ -93,7 +94,7 @@ class EndToEndTest {
     fun declined_offer_returns_rejected() {
         assumeTrue(folder != null)
         connect().use { conn ->
-            val client = SenderClient(conn, "JUnit Phone")
+            val client = SenderClient(conn, "JUnit Phone", "junit-phone")
             client.hello()
             val result = client.send(
                 FolderChoice(existing = false, name = "Decline me"),

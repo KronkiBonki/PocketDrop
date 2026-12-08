@@ -13,6 +13,11 @@ import app.pocketdrop.net.Connection
 import app.pocketdrop.net.Connector
 import app.pocketdrop.net.Discovery
 import app.pocketdrop.net.FolderChoice
+import app.pocketdrop.net.LoginResult
+import app.pocketdrop.net.PairResult
+import app.pocketdrop.net.PcHello
+import app.pocketdrop.net.PcNotTrustedException
+import app.pocketdrop.net.PcTooOldException
 import app.pocketdrop.net.PocketDrop
 import app.pocketdrop.net.RemoteFolder
 import app.pocketdrop.net.SendFile
@@ -46,9 +51,21 @@ sealed interface SendState {
         val bytesPerSecond: Double,
     ) : SendState
     data class Done(val pc: String, val saved: Int, val folder: String) : SendState
-    /** reason: declined, busy, timeout, no_space, invalid, unreachable, failed */
+    /** reason: declined, busy, timeout, no_space, invalid, unreachable, pc_too_old, not_trusted, failed */
     data class Failed(val reason: String, val detail: String? = null) : SendState
 }
+
+/**
+ * The phone needs the 6-digit code shown on the PC.
+ * @param changed the PC's certificate is not the one saved at pairing (PocketDrop reinstalled, or someone else).
+ * @param error after a try: wrong_code, not_pairing, too_many, failed
+ */
+data class PairingPrompt(
+    val pcName: String,
+    val changed: Boolean = false,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
 
 data class UiState(
     val files: List<PickedFile> = emptyList(),
@@ -66,6 +83,7 @@ data class UiState(
     val foldersError: Boolean = false,
     val selectedFolder: String? = null,
     val send: SendState = SendState.Idle,
+    val pairing: PairingPrompt? = null,
 ) {
     val targets: List<Target> get() = if (transport == TransportKind.WIFI) wifiTargets else btTargets
     val selected: Target? get() = targets.firstOrNull { it.key == selectedKey }
@@ -90,12 +108,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var sendJob: Job? = null
     @Volatile private var activeConnection: Connection? = null
     private val manualTargets = mutableListOf<Target.Wifi>()
+    private val pairings = PairingStore(app)
+
+    /** Where the code from the pairing dialog goes, and what to do once paired. */
+    private var pairingTarget: Target? = null
+    private var afterPairing: (() -> Unit)? = null
+    private var pairingJob: Job? = null
 
     private val context: Context get() = getApplication()
 
     val deviceName: String by lazy {
         val name = runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
         if (!name.isNullOrBlank()) name else "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+    }
+
+    /** Random, made once and kept: the PC saves its pairing with this phone under this id. */
+    private val phoneId: String by lazy {
+        prefs.getString("phone_id", null) ?: java.util.UUID.randomUUID().toString().also {
+            prefs.edit().putString("phone_id", it).apply()
+        }
     }
 
     init {
@@ -200,14 +231,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.foldersLoading) return
         _state.update { it.copy(foldersLoading = true, foldersError = false) }
         viewModelScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    Connector.open(context, target).use { conn ->
-                        val client = SenderClient(conn, deviceName)
-                        client.hello()
-                        client.listFolders()
-                    }
-                }
+            val result = try {
+                val session = openSession(target)
+                Result.success(withContext(Dispatchers.IO) { session.use { it.client.listFolders() } })
+            } catch (e: NeedsPairingException) {
+                askForCode(target, e) { loadFolders() }
+                Result.failure(e)
+            } catch (e: Exception) {
+                Result.failure(e)
             }
             _state.update { s ->
                 val folders = result.getOrDefault(emptyList())
@@ -237,16 +268,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(send = SendState.Connecting(target.name)) }
         sendJob = viewModelScope.launch {
             val result: SendState = try {
-                val conn = try {
-                    Connector.open(context, target)
-                } catch (e: Exception) {
-                    throw UnreachableException(e)
-                }
-                activeConnection = conn
+                val session = openSession(target) { activeConnection = it }
                 withContext(Dispatchers.IO) {
-                    conn.use {
-                        val client = SenderClient(conn, deviceName)
-                        val pc = client.hello()
+                    session.use {
+                        val client = session.client
+                        val pc = session.pc.name
                         var folderName = folder.name
                         val started = System.nanoTime()
                         var lastUpdate = 0L
@@ -289,6 +315,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: UnreachableException) {
                 SendState.Failed("unreachable", e.cause?.message)
+            } catch (e: NeedsPairingException) {
+                askForCode(target, e) { send() }
+                SendState.Idle
+            } catch (e: PcTooOldException) {
+                SendState.Failed("pc_too_old")
+            } catch (e: PcNotTrustedException) {
+                SendState.Failed("not_trusted")
             } catch (e: Exception) {
                 if (_state.value.send is SendState.Idle) SendState.Idle
                 else SendState.Failed("failed", e.message)
@@ -309,6 +342,111 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissResult() = _state.update { it.copy(send = SendState.Idle) }
+
+    // ---- Pairing ---------------------------------------------------------------------------
+
+    /** A connection where the phone is logged in. */
+    private class Session(val conn: Connection, val client: SenderClient, val pc: PcHello) : java.io.Closeable {
+        override fun close() = conn.close()
+    }
+
+    private class NeedsPairingException(val pcName: String, val changed: Boolean) : Exception()
+
+    /**
+     * Connects, says hello and logs in with the saved pairing.
+     * @throws UnreachableException if the PC cannot be reached
+     * @throws NeedsPairingException if the phone must pair first (the dialog asks for the code)
+     */
+    private suspend fun openSession(target: Target, onOpen: (Connection) -> Unit = {}): Session {
+        val conn = try {
+            Connector.open(context, target)
+        } catch (e: Exception) {
+            throw UnreachableException(e)
+        }
+        onOpen(conn)
+        return withContext(Dispatchers.IO) {
+            try {
+                val client = SenderClient(conn, deviceName, phoneId)
+                val pc = client.hello()
+                val saved = pairings.get(pc.id) ?: throw NeedsPairingException(pc.name, changed = false)
+                val fp = conn.fingerprint
+                if (fp != null && saved.fingerprint != null && !fp.equals(saved.fingerprint, ignoreCase = true))
+                    throw NeedsPairingException(pc.name, changed = true)
+                when (client.login(saved.secret)) {
+                    LoginResult.Ok -> {
+                        // First Wi-Fi login after a Bluetooth pairing: pin the certificate from now on.
+                        // (The login proof is tied to this certificate, so it is the real PC's.)
+                        if ((fp != null && saved.fingerprint == null) || saved.name != pc.name)
+                            pairings.save(SavedPairing(pc.id, pc.name, saved.secret, saved.fingerprint ?: fp))
+                    }
+                    LoginResult.NotPaired, LoginResult.Refused -> {
+                        pairings.remove(pc.id)
+                        throw NeedsPairingException(pc.name, changed = false)
+                    }
+                }
+                Session(conn, client, pc)
+            } catch (e: Exception) {
+                conn.close()
+                throw e
+            }
+        }
+    }
+
+    private fun askForCode(target: Target, e: NeedsPairingException, then: () -> Unit) {
+        pairingTarget = target
+        afterPairing = then
+        _state.update { it.copy(pairing = PairingPrompt(e.pcName, changed = e.changed)) }
+    }
+
+    /** Pairs with the code the person typed, then carries on with what they were doing. */
+    fun submitPairingCode(code: String) {
+        val prompt = _state.value.pairing ?: return
+        val target = pairingTarget ?: return
+        if (prompt.busy) return
+        _state.update { it.copy(pairing = prompt.copy(busy = true, error = null)) }
+        pairingJob = viewModelScope.launch {
+            val error: String? = try {
+                val conn = Connector.open(context, target)
+                withContext(Dispatchers.IO) {
+                    conn.use {
+                        val client = SenderClient(conn, deviceName, phoneId)
+                        val pc = client.hello()
+                        when (val r = client.pair(code)) {
+                            is PairResult.Paired -> {
+                                // Over Bluetooth there is no certificate: keep the one seen over Wi-Fi, if any.
+                                val fp = conn.fingerprint ?: pairings.get(pc.id)?.fingerprint
+                                pairings.save(SavedPairing(pc.id, r.pcName, r.secret, fp))
+                                null
+                            }
+                            PairResult.WrongCode -> "wrong_code"
+                            PairResult.NotPairing -> "not_pairing"
+                            PairResult.TooMany -> "too_many"
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "failed"
+            }
+            if (error == null) {
+                val then = afterPairing
+                pairingTarget = null
+                afterPairing = null
+                _state.update { it.copy(pairing = null) }
+                then?.invoke()
+            } else {
+                _state.update { s -> s.copy(pairing = s.pairing?.copy(busy = false, error = error)) }
+            }
+        }
+    }
+
+    fun cancelPairing() {
+        pairingJob?.cancel()
+        pairingTarget = null
+        afterPairing = null
+        _state.update { it.copy(pairing = null) }
+    }
 
     override fun onCleared() {
         activeConnection?.close()
