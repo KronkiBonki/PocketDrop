@@ -73,7 +73,8 @@ jobs:
       - name: Start test receiver
         run: |
           dotnet build desktop/PocketDrop.TestReceiver -c Release
-          nohup dotnet run --no-build -c Release --project desktop/PocketDrop.TestReceiver -- "$RUNNER_TEMP/e2e" 1200 \
+          head -c 3000000 /dev/urandom > "$RUNNER_TEMP/to-phone.bin"
+          POCKETDROP_OUTBOX_FILE="$RUNNER_TEMP/to-phone.bin" nohup dotnet run --no-build -c Release --project desktop/PocketDrop.TestReceiver -- "$RUNNER_TEMP/e2e" 1200 \
             > "$RUNNER_TEMP/receiver.log" 2>&1 &
           for i in $(seq 60); do grep -q READY "$RUNNER_TEMP/receiver.log" && break; sleep 1; done
           cat "$RUNNER_TEMP/receiver.log"
@@ -93,6 +94,7 @@ jobs:
           POCKETDROP_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           POCKETDROP_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           POCKETDROP_E2E_FOLDER: ${{ runner.temp }}/e2e
+          POCKETDROP_OUTBOX_FILE: ${{ runner.temp }}/to-phone.bin
         run: |
           [ -z "$POCKETDROP_KEYSTORE" ] && unset POCKETDROP_KEYSTORE
           chmod +x gradlew
@@ -101,6 +103,10 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           [ "$GITHUB_REF_TYPE" = "tag" ] || VERSION="0.0.0-dev"
           cp app/build/outputs/apk/release/app-release.apk "../dist/PocketDrop-$VERSION.apk"
+
+      - name: Test receiver log
+        if: always()
+        run: cat "$RUNNER_TEMP/receiver.log" || true
 
       - uses: actions/upload-artifact@v4
         with:

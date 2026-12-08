@@ -14,6 +14,7 @@ import app.pocketdrop.net.Connector
 import app.pocketdrop.net.Discovery
 import app.pocketdrop.net.FolderChoice
 import app.pocketdrop.net.LoginResult
+import app.pocketdrop.net.OutboxFile
 import app.pocketdrop.net.PairResult
 import app.pocketdrop.net.PcHello
 import app.pocketdrop.net.PcNotTrustedException
@@ -27,6 +28,8 @@ import app.pocketdrop.net.SenderClient
 import app.pocketdrop.net.Target
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +57,19 @@ sealed interface SendState {
     /** reason: declined, busy, timeout, no_space, invalid, unreachable, pc_too_old, not_trusted, failed */
     data class Failed(val reason: String, val detail: String? = null) : SendState
 }
+
+/** A file the PC is sending to this phone is being downloaded. */
+data class IncomingState(
+    val pc: String,
+    val name: String,
+    val index: Int,
+    val count: Int,
+    val received: Long,
+    val total: Long,
+)
+
+/** Files from the PC were saved on the phone ([failed]: downloaded but could not be saved). */
+data class IncomingDone(val pc: String, val saved: Int, val failed: Int)
 
 /**
  * The phone needs the 6-digit code shown on the PC.
@@ -84,6 +100,8 @@ data class UiState(
     val selectedFolder: String? = null,
     val send: SendState = SendState.Idle,
     val pairing: PairingPrompt? = null,
+    val incoming: IncomingState? = null,
+    val incomingDone: IncomingDone? = null,
 ) {
     val targets: List<Target> get() = if (transport == TransportKind.WIFI) wifiTargets else btTargets
     val selected: Target? get() = targets.firstOrNull { it.key == selectedKey }
@@ -109,6 +127,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var activeConnection: Connection? = null
     private val manualTargets = mutableListOf<Target.Wifi>()
     private val pairings = PairingStore(app)
+    private val saver = IncomingSaver(app)
+    private var inboxJob: Job? = null
+    private var pollJob: Job? = null
 
     /** Where the code from the pairing dialog goes, and what to do once paired. */
     private var pairingTarget: Target? = null
@@ -179,6 +200,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(wifiTargets = merged, scanning = false).autoSelect()
             }
             if (_state.value.existingFolder) loadFolders()
+            checkInbox()
         }
     }
 
@@ -203,6 +225,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("target", target.key).apply()
         _state.update { it.copy(selectedKey = target.key, remoteFolders = emptyList(), selectedFolder = null) }
         if (_state.value.existingFolder) loadFolders()
+        checkInbox()
     }
 
     fun addManualHost(host: String) {
@@ -342,6 +365,99 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissResult() = _state.update { it.copy(send = SendState.Idle) }
+
+    // ---- Files the PC is sending to this phone ---------------------------------------------
+
+    /**
+     * While the app is on screen: look for files from the PC now and then every 20 s (over Wi-Fi; Bluetooth only when the
+     * app comes back on screen, since every check opens a new Bluetooth connection).
+     */
+    fun setForeground(foreground: Boolean) {
+        pollJob?.cancel()
+        if (!foreground) return
+        pollJob = viewModelScope.launch {
+            var first = true
+            while (isActive) {
+                checkInbox(periodic = !first)
+                first = false
+                delay(20_000)
+            }
+        }
+    }
+
+    /** Downloads whatever the selected PC has waiting for this phone. Quiet: no dialogs, errors are retried later. */
+    fun checkInbox(periodic: Boolean = false) {
+        val target = _state.value.selected ?: return
+        if (periodic && target is Target.Bluetooth) return
+        if (inboxJob?.isActive == true || sendJob?.isActive == true || _state.value.pairing != null) return
+        inboxJob = viewModelScope.launch {
+            try {
+                fetchInbox(target)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Not paired yet, PC not reachable, connection lost: try again on the next check (downloads continue).
+            } finally {
+                _state.update { it.copy(incoming = null) }
+            }
+        }
+    }
+
+    private suspend fun fetchInbox(target: Target) {
+        val session = openSession(target)
+        withContext(Dispatchers.IO) {
+            session.use {
+                val files = session.client.outbox()
+                if (files.isEmpty()) return@use
+                val pc = session.pc.name
+                var saved = 0
+                var failed = 0
+                files.forEachIndexed { index, file ->
+                    when (fetchOne(session, file, index, files.size, pc)) {
+                        true -> saved++
+                        false -> failed++
+                        null -> Unit
+                    }
+                }
+                if (saved + failed > 0) _state.update { it.copy(incomingDone = IncomingDone(pc, saved, failed)) }
+            }
+        }
+    }
+
+    /**
+     * @return true if saved; false if it could not be saved (it stays on the PC); null if it is no longer on the PC.
+     *   Network errors are thrown.
+     */
+    private fun fetchOne(session: Session, file: OutboxFile, index: Int, count: Int, pc: String): Boolean? {
+        val part = saver.partFile(session.pc.id, file)
+        // Continue an earlier download if there is one (and it is not longer than the file now is).
+        val start = if (part.exists() && part.length() <= file.size) part.length() else { part.delete(); 0L }
+        var lastUpdate = 0L
+        fun progress(received: Long) {
+            val now = System.nanoTime()
+            if (now - lastUpdate < 100_000_000L && received < file.size) return
+            lastUpdate = now
+            _state.update { it.copy(incoming = IncomingState(pc, file.name, index, count, received, file.size)) }
+        }
+        progress(start)
+        val found = java.io.FileOutputStream(part, true).use { out ->
+            session.client.get(file, start, out, ::progress)
+        }
+        if (!found) {
+            part.delete() // deleted on the PC meanwhile: nothing to save
+            return null
+        }
+        try {
+            saver.save(part, file)
+        } catch (e: Exception) {
+            return false // e.g. no storage permission or the phone is full: keep it on the PC
+        }
+        part.delete()
+        session.client.got(file)
+        return true
+    }
+
+    fun dismissIncoming() = _state.update { it.copy(incomingDone = null) }
 
     // ---- Pairing ---------------------------------------------------------------------------
 

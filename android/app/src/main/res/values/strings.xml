@@ -85,4 +85,10 @@
     <string name="err_pc_too_old">PocketDrop on the PC is too old for this app. Install the latest version on the PC.</string>
     <string name="err_not_trusted_title">PC not trusted</string>
     <string name="err_not_trusted">The PC could not prove it is the one you paired with. Nothing was sent.</string>
+
+    <string name="incoming_title">From the PC</string>
+    <string name="incoming_from">Receiving from %1$s</string>
+    <string name="incoming_done">%1$s received from %2$s</string>
+    <string name="incoming_where">Photos and videos are in the gallery (Pictures/PocketDrop), other files in Download/PocketDrop.</string>
+    <string name="incoming_failed">%1$s could not be saved. Check that the phone has free space; they stay on the PC and are tried again.</string>
 </resources>

@@ -28,6 +28,8 @@ class EndToEndTest {
     private val folder: String? = System.getenv("POCKETDROP_E2E_FOLDER")
     private val host = System.getenv("POCKETDROP_E2E_HOST") ?: "127.0.0.1"
     private val code = System.getenv("POCKETDROP_PAIR_CODE") ?: "123456"
+    /** The file the receiver puts in every newly paired phone's outbox (same machine, so the test can compare). */
+    private val outboxFile: String? = System.getenv("POCKETDROP_OUTBOX_FILE")
 
     /** The pairing of this run's phone, like a phone that paired once. */
     private class Pairing(val secret: ByteArray, val fingerprint: String)
@@ -165,6 +167,32 @@ class EndToEndTest {
         assertArrayEquals(small, File(dir, "hello.txt").readBytes())
         assertArrayEquals(big, File(dir, "video.mp4").readBytes())
         assertTrue(File(dir, "hello (1).txt").exists())
+    }
+
+    @Test
+    fun pc_sends_a_file_to_the_phone() {
+        assumeTrue(folder != null && outboxFile != null)
+        val expected = File(outboxFile!!).readBytes()
+        val (conn, client) = session()
+        conn.use {
+            val file = client.outbox().single { it.name == File(outboxFile).name }
+            assertEquals(expected.size.toLong(), file.size)
+
+            // Whole file, then the second half again as if the first download had been cut off in the middle.
+            val whole = java.io.ByteArrayOutputStream()
+            var last = 0L
+            assertTrue(client.get(file, 0, whole) { last = it })
+            assertArrayEquals(expected, whole.toByteArray())
+            assertEquals(expected.size.toLong(), last)
+            val half = expected.size / 2
+            val rest = java.io.ByteArrayOutputStream()
+            assertTrue(client.get(file, half.toLong(), rest) {})
+            assertArrayEquals(expected.copyOfRange(half, expected.size), rest.toByteArray())
+
+            client.got(file)
+            assertTrue(client.outbox().none { it.id == file.id })
+            assertFalse(client.get(file, 0, java.io.ByteArrayOutputStream()) {}) // gone from the PC's list
+        }
     }
 
     @Test

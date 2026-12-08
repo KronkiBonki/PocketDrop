@@ -12,6 +12,9 @@
     <!-- Bluetooth: Android 12+ (only talks to already paired devices) -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- Saving files the PC sends: Android 9 and older only (newer versions save through MediaStore without it) -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
 

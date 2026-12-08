@@ -67,6 +67,9 @@ data class RemoteFolder(val name: String, val files: Int)
 
 data class SendFile(val name: String, val size: Long, val modified: Long?)
 
+/** A file the PC is sending to this phone, waiting on the PC until the phone fetches it. */
+data class OutboxFile(val id: String, val name: String, val size: Long, val modified: Long?)
+
 data class FolderChoice(val existing: Boolean, val name: String)
 
 sealed interface SendResult {
@@ -186,6 +189,52 @@ class SenderClient(private val conn: Connection, private val deviceName: String,
             "pair_error" -> PairResult.WrongCode
             else -> throw IOException("Unexpected reply: ${done.optString("type")}")
         }
+    }
+
+    // ---- Files the PC is sending to this phone (after login) ----
+
+    /** What the PC has waiting for this phone. */
+    fun outbox(): List<OutboxFile> {
+        Frames.write(conn.output, JSONObject().put("type", "outbox"))
+        val arr = expect("outbox").optJSONArray("files") ?: JSONArray()
+        return (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            OutboxFile(o.getString("id"), o.getString("name"), o.optLong("size"),
+                o.optLong("modified").takeIf { m -> m > 0 })
+        }
+    }
+
+    /**
+     * Downloads one file into [sink], starting at byte [offset] (to continue an interrupted download).
+     * @return false if the file is no longer on the PC (deleted, or fetched meanwhile).
+     */
+    fun get(file: OutboxFile, offset: Long, sink: OutputStream, onProgress: (received: Long) -> Unit): Boolean {
+        Frames.write(conn.output, JSONObject().put("type", "get").put("id", file.id).put("offset", offset))
+        val head = Frames.read(conn.input) ?: throw EOFException("The PC closed the connection.")
+        when (head.optString("type")) {
+            "file" -> Unit
+            "get_error" -> if (head.optString("reason") == "not_found") return false
+                else throw IOException("Download refused: ${head.optString("reason")}")
+            else -> throw IOException("Unexpected reply: ${head.optString("type")}")
+        }
+        val size = head.optLong("size", -1)
+        if (size < offset || head.optLong("offset", -1) != offset) throw IOException("Bad download header.")
+        val buffer = ByteArray(256 * 1024)
+        var received = offset
+        while (received < size) {
+            val read = conn.input.read(buffer, 0, minOf(buffer.size.toLong(), size - received).toInt())
+            if (read < 0) throw EOFException("The PC closed the connection.")
+            sink.write(buffer, 0, read)
+            received += read
+            onProgress(received)
+        }
+        return true
+    }
+
+    /** The file is saved on the phone: the PC takes it off the list. */
+    fun got(file: OutboxFile) {
+        Frames.write(conn.output, JSONObject().put("type", "got").put("id", file.id))
+        expect("got_ok")
     }
 
     fun listFolders(): List<RemoteFolder> {

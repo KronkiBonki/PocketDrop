@@ -1,6 +1,7 @@
 package app.pocketdrop.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -68,6 +69,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -83,6 +85,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -90,6 +93,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pocketdrop.MainViewModel
 import app.pocketdrop.PickedFile
 import app.pocketdrop.R
+import app.pocketdrop.IncomingDone
+import app.pocketdrop.IncomingState
 import app.pocketdrop.PairingPrompt
 import app.pocketdrop.SendState
 import app.pocketdrop.TransportKind
@@ -106,6 +111,17 @@ fun MainScreen(vm: MainViewModel) {
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { vm.addUris(it) }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addUris(it) }
     val btPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refreshBluetooth() }
+
+    // Android 9 and older need the storage permission to save files the PC sends (newer versions don't).
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        vm.checkInbox()
+    }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
 
     Scaffold(
         topBar = {
@@ -148,6 +164,9 @@ fun MainScreen(vm: MainViewModel) {
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (state.incoming != null || state.incomingDone != null) {
+                item { IncomingCard(state.incoming, state.incomingDone, onDismiss = vm::dismissIncoming) }
+            }
             item {
                 FilesCard(
                     state = state,
@@ -485,6 +504,65 @@ private fun Hint(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(vertical = 4.dp),
     )
+}
+
+// ---- Files from the PC ---------------------------------------------------------------------
+
+@Composable
+private fun IncomingCard(incoming: IncomingState?, done: IncomingDone?, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    SectionCard(title = stringResource(R.string.incoming_title)) {
+        if (incoming != null) {
+            Text(stringResource(R.string.incoming_from, incoming.pc), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(6.dp))
+            Text(incoming.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            val fraction = if (incoming.total > 0) incoming.received.toFloat() / incoming.total else 1f
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.progress_files, incoming.index + 1, incoming.count) + " · " +
+                    stringResource(
+                        R.string.progress_bytes,
+                        Formatter.formatShortFileSize(context, incoming.received),
+                        Formatter.formatShortFileSize(context, incoming.total),
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (done != null) {
+            if (done.saved > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CheckCircle, null, tint = Success, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(R.string.incoming_done,
+                            pluralStringResource(R.plurals.file_count, done.saved, done.saved), done.pc),
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.incoming_where), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (done.failed > 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    stringResource(R.string.incoming_failed, pluralStringResource(R.plurals.file_count, done.failed, done.failed)),
+                    style = MaterialTheme.typography.bodySmall, color = Danger,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) }
+        }
+    }
 }
 
 // ---- Pairing dialog ------------------------------------------------------------------------

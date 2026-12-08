@@ -84,4 +84,10 @@
     <string name="err_pc_too_old">PocketDrop на компютъра е твърде стар за това приложение. Инсталирай най-новата версия на компютъра.</string>
     <string name="err_not_trusted_title">Компютърът не е доверен</string>
     <string name="err_not_trusted">Компютърът не успя да докаже, че е този, с който си сдвоен. Нищо не е изпратено.</string>
+
+    <string name="incoming_title">От компютъра</string>
+    <string name="incoming_from">Получаване от %1$s</string>
+    <string name="incoming_done">Получено от %2$s: %1$s</string>
+    <string name="incoming_where">Снимките и видеата са в галерията (Pictures/PocketDrop), другите файлове – в Download/PocketDrop.</string>
+    <string name="incoming_failed">Неуспешно запазване: %1$s. Провери дали телефонът има свободно място. Файловете остават на компютъра и ще се опита пак.</string>
 </resources>

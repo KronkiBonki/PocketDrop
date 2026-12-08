@@ -36,6 +36,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The user may have paired a PC or turned Bluetooth on in the system settings.
         if (viewModel.state.value.transport == TransportKind.BLUETOOTH) viewModel.refreshBluetooth()
+        viewModel.setForeground(true) // look for files the PC is sending to this phone
+    }
+
+    override fun onPause() {
+        super.onPause()
+        viewModel.setForeground(false)
     }
 
     /** Files shared to the app with "Share → PocketDrop". */
