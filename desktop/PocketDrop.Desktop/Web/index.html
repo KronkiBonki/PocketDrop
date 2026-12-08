@@ -49,6 +49,10 @@
   li .s { color: var(--muted); }
   li button { border: 0; background: var(--chip); color: var(--muted); width: 26px; height: 26px; border-radius: 13px; font-size: 13px; }
   .summary { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  li button.get { width: auto; height: 30px; padding: 0 14px; border-radius: 15px; color: var(--accent); font: inherit;
+    font-size: 13px; font-weight: 600; flex: none; }
+  #inboxCard ul { margin-top: 0; }
+  #inboxCard li:first-child { border-top: 0; }
   .bar-wrap { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
     background: linear-gradient(transparent, var(--bg) 30%); }
   .send { display: block; width: 100%; max-width: 520px; margin: 0 auto; border: 0; border-radius: 14px; padding: 16px;
@@ -116,6 +120,11 @@
   </section>
 
   <div id="sendUi" class="hidden">
+  <section class="card hidden" id="inboxCard">
+    <h2 data-t="fromPc">From the PC</h2>
+    <ul id="inboxList"></ul>
+    <button class="link" id="saveAllBtn" type="button" data-t="saveAll">Save all</button>
+  </section>
   <section class="card">
     <h2 data-t="files">Files</h2>
     <button class="pick" id="pickBtn" type="button">＋ <span data-t="choose">Choose photos or files</span></button>
@@ -278,7 +287,8 @@
     notPairing: 'На компютъра първо натисни „Сдвои телефон“.', tooMany: 'Твърде много опити. Натисни „Сдвои телефон“ отново на компютъра.',
     encrypted: 'Криптирано между този телефон и компютъра.', unpair: 'Разсдвои',
     insecure: 'Отвори адреса, започващ с https://, от прозореца на PocketDrop на компютъра.',
-    notPaired: 'Компютърът вече не познава този телефон. Сдвои го отново.'
+    notPaired: 'Компютърът вече не познава този телефон. Сдвои го отново.',
+    fromPc: 'От компютъра', save: 'Запази', saveAll: 'Запази всички', saved: 'Запазено', saveFailed: 'Опитай пак'
   } : {
     files: 'Files', choose: 'Choose photos or files', folder: 'Folder on the PC',
     newFolder: 'New folder', existingFolder: 'Existing folder', noFolders: 'There are no folders yet.',
@@ -297,7 +307,8 @@
     notPairing: 'On the PC, click “Pair a phone” first.', tooMany: 'Too many tries. Click “Pair a phone” again on the PC.',
     encrypted: 'Encrypted between this phone and the PC.', unpair: 'Unpair',
     insecure: 'Open the address that starts with https:// from the PocketDrop window on the PC.',
-    notPaired: 'The PC no longer knows this phone. Pair it again.'
+    notPaired: 'The PC no longer knows this phone. Pair it again.',
+    fromPc: 'From the PC', save: 'Save', saveAll: 'Save all', saved: 'Saved', saveFailed: 'Try again'
   };
   const f = (s, ...a) => s.replace(/\{(\d)\}/g, (_, i) => a[i]);
   const $ = id => document.getElementById(id);
@@ -360,6 +371,7 @@
       if (res.status <= 0) return { status: res.status, json: null };
       try {
         const dec = await C.decrypt(s.key, 1, seq, 'res ' + route, res.body);
+        if (opts.raw && res.status === 200) return { status: 200, bytes: dec };
         return { status: res.status, json: JSON.parse(textDec.decode(dec)) };
       } catch {
         return { status: res.status === 200 ? 0 : res.status, json: null };
@@ -451,6 +463,75 @@
     }
     updateSend();
     await loadFolders();
+    if (!remote) await loadInbox();
+  }
+
+  // ---- Files the PC is sending to this phone ------------------------------------------------
+  // The PC keeps them until the phone fetches them. Each one is downloaded in encrypted pieces, saved with the
+  // browser's download, and then taken off the PC's list ("got").
+  let inbox = [];
+  const saving = new Set();
+
+  async function loadInbox() {
+    if (!creds || remote) return;
+    try {
+      const r = await call('outbox');
+      if (r.status === 200 && r.json) { inbox = r.json.files || []; renderInbox(); }
+    } catch {}
+  }
+
+  function renderInbox() {
+    const ul = $('inboxList'); ul.innerHTML = '';
+    inbox.forEach(item => {
+      const li = document.createElement('li');
+      li.dataset.id = item.id;
+      li.innerHTML = '<span class="n"></span><span class="s"></span><button type="button" class="get"></button>';
+      li.querySelector('.n').textContent = item.name;
+      li.querySelector('.s').textContent = size(item.size);
+      const btn = li.querySelector('button');
+      btn.textContent = saving.has(item.id) ? '…' : T.save;
+      btn.disabled = saving.has(item.id);
+      btn.onclick = () => saveItem(item, btn);
+      ul.appendChild(li);
+    });
+    $('inboxCard').classList.toggle('hidden', inbox.length === 0);
+    $('saveAllBtn').classList.toggle('hidden', inbox.length < 2);
+  }
+
+  async function saveItem(item, btn) {
+    if (saving.has(item.id)) return;
+    saving.add(item.id);
+    if (btn) { btn.disabled = true; btn.textContent = '0%'; }
+    try {
+      const parts = [];
+      let offset = 0;
+      while (offset < item.size) {
+        const r = await call(`outbox/get/${item.id}?offset=${offset}`, {}, { raw: true });
+        if (r.status !== 200 || !r.bytes || r.bytes.length === 0) throw new Error('download');
+        parts.push(r.bytes); offset += r.bytes.length;
+        if (btn) btn.textContent = Math.floor(offset * 100 / Math.max(item.size, 1)) + '%';
+      }
+      const url = URL.createObjectURL(new Blob(parts));
+      const a = document.createElement('a');
+      a.href = url; a.download = item.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await call('outbox/got/' + item.id);
+      inbox = inbox.filter(x => x.id !== item.id);
+      saving.delete(item.id);
+      renderInbox();
+    } catch {
+      saving.delete(item.id);
+      if (btn) { btn.disabled = false; btn.textContent = T.saveFailed; }
+    }
+  }
+
+  async function saveAll() {
+    // One after another: the browser may ask once whether this page may download several files.
+    for (const item of inbox.slice()) {
+      const btn = Array.from($('inboxList').querySelectorAll('li'))
+        .find(li => li.dataset.id === item.id)?.querySelector('button');
+      await saveItem(item, btn);
+    }
   }
 
   async function loadFolders() {
@@ -661,6 +742,9 @@
     if (v.length === 6) pair();
   };
   $('pairBtn').onclick = pair;
+  $('saveAllBtn').onclick = saveAll;
+  // Look for new files from the PC every 20 s while the page is open and visible.
+  setInterval(() => { if (document.visibilityState === 'visible' && saving.size === 0) loadInbox(); }, 20_000);
   $('unpairBtn').onclick = () => { store.del(pcId); creds = null; session = null; showPairing(); };
 
   loadInfo(); renderFiles();

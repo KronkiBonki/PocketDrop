@@ -111,7 +111,7 @@ namespace PocketDrop.Core
             RemoteError = null;
             try
             {
-                var web = new WebServer(Manager, () => Settings, Pairing, wantLan, AppInfo.RemotePort, () => _tunnel?.Key);
+                var web = new WebServer(Manager, () => Settings, Pairing, wantLan, AppInfo.RemotePort, () => _tunnel?.Key, outbox: Outbox);
                 await web.StartAsync();
                 _web = web;
                 return;
@@ -126,7 +126,7 @@ namespace PocketDrop.Core
             {
                 try
                 {
-                    var web = new WebServer(Manager, () => Settings, Pairing, wantLan);
+                    var web = new WebServer(Manager, () => Settings, Pairing, wantLan, outbox: Outbox);
                     await web.StartAsync();
                     _web = web;
                     RemoteError = Loc.F("error.port", AppInfo.RemotePort);
@@ -142,7 +142,7 @@ namespace PocketDrop.Core
             {
                 try
                 {
-                    var web = new WebServer(Manager, () => Settings, Pairing, 0, AppInfo.RemotePort, () => _tunnel?.Key);
+                    var web = new WebServer(Manager, () => Settings, Pairing, 0, AppInfo.RemotePort, () => _tunnel?.Key, outbox: Outbox);
                     await web.StartAsync();
                     _web = web;
                     return;

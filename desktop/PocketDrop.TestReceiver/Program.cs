@@ -45,7 +45,7 @@ using var tcp = new TcpTransport(handler);
 tcp.Start();
 using var discovery = new DiscoveryService(() => settings);
 discovery.Start();
-await using var web = new WebServer(manager, () => settings, pairing);
+await using var web = new WebServer(manager, () => settings, pairing, outbox: outbox);
 await web.StartAsync();
 
 Console.WriteLine($"READY tcp={AppInfo.TcpPort} https={AppInfo.HttpPort} code={code} fingerprint={Identity.Fingerprint} folder={folder}");

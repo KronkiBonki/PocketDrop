@@ -171,6 +171,18 @@ namespace PocketDrop.Tests
             return (res.StatusCode, dec == null ? null : JsonNode.Parse(dec) as JsonObject);
         }
 
+        /// <summary>An encrypted call that answers with raw bytes (file downloads). Bytes are null if not decryptable.</summary>
+        public async Task<(HttpStatusCode Status, byte[]? Bytes)> CallRawAsync(string route)
+        {
+            var seq = ++_seq;
+            var data = WebServer.Encrypt(_key!, 0, seq, "req " + route, "{}"u8);
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/s/{_sid}/{route}") { Content = new ByteArrayContent(data) };
+            req.Headers.Add(WebServer.SeqHeader, seq.ToString());
+            var res = await Http.SendAsync(req);
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            return (res.StatusCode, WebServer.Decrypt(_key!, 1, seq, "res " + route, bytes));
+        }
+
         public void Dispose() => Http.Dispose();
     }
 }

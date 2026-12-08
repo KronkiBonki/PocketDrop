@@ -178,6 +178,48 @@ namespace PocketDrop.Tests
             Assert.Empty(new Outbox(Path.Combine(_state, "outbox.json")).Items);
         }
 
+        [Fact]
+        public async Task Web_outbox_downloads_in_encrypted_pieces()
+        {
+            var manager = new TransferManager(() => _settings, new FakeUi());
+            var port = FreePort();
+            await using var web = await StartWeb(manager, port);
+            using var c = new WebTestClient($"http://127.0.0.1:{port}");
+            _pairing.StartWithCode(Code);
+            var (secret, _) = await c.PairAsync(Code);
+            Assert.Equal(HttpStatusCode.OK, await c.StartSessionAsync(secret!));
+
+            var src = Path.Combine(_state, "to-browser");
+            Directory.CreateDirectory(src);
+            var path = Path.Combine(src, "big.bin");
+            var bytes = new byte[WebServer.DownloadChunk + 1_000_000]; // two pieces
+            new Random(5).NextBytes(bytes);
+            File.WriteAllBytes(path, bytes);
+            var item = _outbox.Add(c.Id, new[] { path }).Single();
+            var other = _outbox.Add("someone-else", new[] { path }).Single();
+
+            var (status, list) = await c.CallAsync("outbox");
+            Assert.Equal(HttpStatusCode.OK, status);
+            var files = list!["files"]!.AsArray();
+            Assert.Single(files);
+            Assert.Equal("big.bin", (string?)files[0]!["name"]);
+            Assert.Equal(bytes.Length, (long)files[0]!["size"]!);
+
+            var (s1, p1) = await c.CallRawAsync($"outbox/get/{item.Id}?offset=0");
+            Assert.Equal(HttpStatusCode.OK, s1);
+            Assert.Equal(WebServer.DownloadChunk, p1!.Length);
+            var (s2, p2) = await c.CallRawAsync($"outbox/get/{item.Id}?offset={p1.Length}");
+            Assert.Equal(HttpStatusCode.OK, s2);
+            Assert.Equal(bytes, p1.Concat(p2!).ToArray());
+
+            // Another device's file can't be fetched.
+            Assert.Equal(HttpStatusCode.NotFound, (await c.CallAsync($"outbox/get/{other.Id}?offset=0")).Status);
+
+            Assert.Equal(HttpStatusCode.OK, (await c.CallAsync($"outbox/got/{item.Id}")).Status);
+            Assert.Empty((await c.CallAsync("outbox")).Json!["files"]!.AsArray());
+            Assert.Equal(new[] { other.Id }, _outbox.Items.Select(i => i.Id));
+        }
+
         // ---- Pairing math -------------------------------------------------------------------------
 
         [Fact]
@@ -457,7 +499,7 @@ namespace PocketDrop.Tests
         private async Task<WebServer> StartWeb(TransferManager manager, int lanPort, int remotePort = 0, Func<string?>? key = null)
         {
             // HTTPS off in most tests: the security comes from the pairing and the encrypted calls.
-            var web = new WebServer(manager, () => _settings, _pairing, lanPort, remotePort, key, lanTls: false);
+            var web = new WebServer(manager, () => _settings, _pairing, lanPort, remotePort, key, lanTls: false, outbox: _outbox);
             await web.StartAsync();
             return web;
         }

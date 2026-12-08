@@ -41,6 +41,8 @@ namespace PocketDrop.Transport
         /// <summary>Largest encrypted request body: the page sends files in 8 MB pieces.</summary>
         public const int MaxBody = 16 * 1024 * 1024 + 1024;
         private const int TagSize = 16;
+        /// <summary>Size of one piece when the browser downloads a file the PC is sending it.</summary>
+        public const int DownloadChunk = 4 * 1024 * 1024;
 
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
         private static readonly TimeSpan PollWait = TimeSpan.FromSeconds(20);
@@ -50,6 +52,7 @@ namespace PocketDrop.Transport
 
         private readonly TransferManager _manager;
         private readonly Func<Settings> _settings;
+        private readonly Outbox? _outbox;
         private readonly PairingService _pairing;
         private readonly int _lanPort;
         private readonly int _remotePort;
@@ -82,9 +85,11 @@ namespace PocketDrop.Transport
         /// <param name="remotePort">Loopback port for the tunnel, or 0 for none.</param>
         /// <param name="remoteKey">The secret in the current "from anywhere" link (null = refuse everything on the remote port).</param>
         /// <param name="lanTls">Serve the home-network port over HTTPS (false only in tests).</param>
+        /// <param name="outbox">Files the PC is sending to phones (null: nothing to fetch).</param>
         public WebServer(TransferManager manager, Func<Settings> settings, PairingService pairing, int lanPort = AppInfo.HttpPort,
-            int remotePort = 0, Func<string?>? remoteKey = null, bool lanTls = true)
+            int remotePort = 0, Func<string?>? remoteKey = null, bool lanTls = true, Outbox? outbox = null)
         {
+            _outbox = outbox;
             _manager = manager;
             _settings = settings;
             _pairing = pairing;
@@ -307,7 +312,8 @@ namespace PocketDrop.Transport
         }
 
         /// <summary>Result of an encrypted call: HTTP status and an object sent back as encrypted JSON.</summary>
-        private readonly record struct Reply(int Status, object Body);
+        /// <param name="Raw">Bytes to send (encrypted) instead of JSON, for file downloads.</param>
+        private readonly record struct Reply(int Status, object Body, byte[]? Raw = null);
 
         private static Reply Ok(object body) => new(200, body);
 
@@ -369,8 +375,8 @@ namespace PocketDrop.Transport
                 reply = new Reply(500, new { ok = false, error = "failed" });
             }
 
-            var json = JsonSerializer.SerializeToUtf8Bytes(reply.Body);
-            var encrypted = Encrypt(session.Key, 1, seq, "res " + route, json);
+            var payload = reply.Raw ?? JsonSerializer.SerializeToUtf8Bytes(reply.Body);
+            var encrypted = Encrypt(session.Key, 1, seq, "res " + route, payload);
             ctx.Response.StatusCode = reply.Status;
             ctx.Response.ContentType = "application/octet-stream";
             ctx.Response.Headers.CacheControl = "no-store";
@@ -421,8 +427,48 @@ namespace PocketDrop.Transport
                 case ["cancel", var id]:
                     _manager.Find(id)?.Fail("Cancelled on the phone.");
                     return Task.FromResult(Ok(new { ok = true }));
+                case ["outbox"]:
+                    return Task.FromResult(Ok(new { files = _outbox?.For(session.DeviceId) ?? Array.Empty<OutboxEntry>() }));
+                case ["outbox", "get", var id]:
+                    return DownloadAsync(ctx, session, id);
+                case ["outbox", "got", var id]:
+                    _outbox?.MarkDelivered(session.DeviceId, id);
+                    return Task.FromResult(Ok(new { ok = true }));
                 default:
                     return Task.FromResult(new Reply(404, new { error = "not_found" }));
+            }
+        }
+
+        // ---- Files the PC is sending to this phone -------------------------------------------
+        //
+        // The page downloads a file in pieces (?offset=…, up to DownloadChunk bytes each), each one encrypted like any
+        // other answer, then says "got" so the PC takes it off the list.
+
+        private async Task<Reply> DownloadAsync(HttpContext ctx, WebSession session, string id)
+        {
+            var item = _outbox?.Find(session.DeviceId, id);
+            if (item == null) return new Reply(404, new { error = "not_found" });
+            if (!long.TryParse(ctx.Request.Query["offset"], out var offset)) offset = 0;
+            try
+            {
+                await using var file = new FileStream(item.Path, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 1 << 16, useAsync: true);
+                if (offset < 0 || offset > file.Length) return new Reply(400, new { error = "invalid" });
+                file.Position = offset;
+                var piece = new byte[(int)Math.Min(DownloadChunk, file.Length - offset)];
+                var read = 0;
+                while (read < piece.Length)
+                {
+                    var n = await file.ReadAsync(piece.AsMemory(read), ctx.RequestAborted);
+                    if (n <= 0) return new Reply(409, new { error = "changed" });
+                    read += n;
+                }
+                return new Reply(200, new { }, piece);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Info($"Outbox: cannot read \"{item.Path}\": {ex.Message}");
+                return new Reply(404, new { error = "not_found" });
             }
         }
 
