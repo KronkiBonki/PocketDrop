@@ -65,6 +65,20 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      # The PC receiver without a window, for EndToEndTest (pairing stays open with code 123456).
+      - name: Start test receiver
+        run: |
+          dotnet build desktop/PocketDrop.TestReceiver -c Release
+          nohup dotnet run --no-build -c Release --project desktop/PocketDrop.TestReceiver -- "$RUNNER_TEMP/e2e" 1200 \
+            > "$RUNNER_TEMP/receiver.log" 2>&1 &
+          for i in $(seq 60); do grep -q READY "$RUNNER_TEMP/receiver.log" && break; sleep 1; done
+          cat "$RUNNER_TEMP/receiver.log"
+          grep -q READY "$RUNNER_TEMP/receiver.log"
+
       - name: Signing key
         if: env.HAS_KEYSTORE == 'true'
         env:
@@ -78,6 +92,7 @@ jobs:
           POCKETDROP_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           POCKETDROP_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           POCKETDROP_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          POCKETDROP_E2E_FOLDER: ${{ runner.temp }}/e2e
         run: |
           [ -z "$POCKETDROP_KEYSTORE" ] && unset POCKETDROP_KEYSTORE
           chmod +x gradlew
