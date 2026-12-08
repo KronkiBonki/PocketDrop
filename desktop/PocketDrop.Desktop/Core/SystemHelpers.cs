@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -52,7 +53,10 @@ namespace PocketDrop.Core
         {
             try
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+                if (OperatingSystem.IsWindows())
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+                else
+                    StartXdgOpen(path);
             }
             catch (Exception ex)
             {
@@ -62,20 +66,76 @@ namespace PocketDrop.Core
 
         public static void OpenUri(string uri)
         {
-            try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
+            try
+            {
+                if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+                else StartXdgOpen(uri);
+            }
             catch (Exception ex) { Log.Error($"Could not open {uri}", ex); }
         }
 
+        /// <summary>Linux: opens a folder, file or link with the user's default app (Dolphin, Firefox…).</summary>
+        private static void StartXdgOpen(string target)
+        {
+            var psi = new ProcessStartInfo("xdg-open") { UseShellExecute = false };
+            psi.ArgumentList.Add(target);
+            Process.Start(psi);
+        }
+
+        /// <summary>Shows a desktop notification on Linux (notify-send). Windows uses the tray balloon instead.</summary>
+        public static void Notify(string title, string message)
+        {
+            if (OperatingSystem.IsWindows()) return;
+            try
+            {
+                var psi = new ProcessStartInfo("notify-send") { UseShellExecute = false };
+                psi.ArgumentList.Add("--app-name=" + AppInfo.AppName);
+                psi.ArgumentList.Add(title);
+                psi.ArgumentList.Add(message);
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"notify-send failed: {ex.Message}");
+            }
+        }
+
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        /// <summary>Linux: ~/.config/autostart/pocketdrop.desktop (works in KDE, GNOME, XFCE…).</summary>
+        private static string LinuxAutostartFile => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "autostart", "pocketdrop.desktop");
 
         public static void SetAutostart(bool enabled)
         {
             try
             {
-                using var key = Registry.CurrentUser.CreateSubKey(RunKey);
                 var exe = Environment.ProcessPath;
-                if (enabled && exe != null) key.SetValue(AppInfo.AppName, $"\"{exe}\" --tray");
-                else key.DeleteValue(AppInfo.AppName, throwOnMissingValue: false);
+                if (OperatingSystem.IsWindows())
+                {
+                    using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+                    if (enabled && exe != null) key.SetValue(AppInfo.AppName, $"\"{exe}\" --tray");
+                    else key.DeleteValue(AppInfo.AppName, throwOnMissingValue: false);
+                    return;
+                }
+
+                // "dotnet run" starts the app through dotnet itself; autostart only makes sense for a real build.
+                var isRealApp = exe != null && !Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+                if (enabled && isRealApp)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(LinuxAutostartFile)!);
+                    File.WriteAllText(LinuxAutostartFile,
+                        "[Desktop Entry]\n" +
+                        "Type=Application\n" +
+                        $"Name={AppInfo.AppName}\n" +
+                        "Comment=Receive files from your phone\n" +
+                        $"Exec=\"{exe}\" --tray\n" +
+                        "X-GNOME-Autostart-enabled=true\n");
+                }
+                else if (!enabled && File.Exists(LinuxAutostartFile))
+                {
+                    File.Delete(LinuxAutostartFile);
+                }
             }
             catch (Exception ex)
             {

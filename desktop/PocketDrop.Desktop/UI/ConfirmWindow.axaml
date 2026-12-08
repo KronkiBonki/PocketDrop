@@ -1,25 +1,18 @@
-<Window x:Class="PocketDrop.UI.ConfirmWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:core="clr-namespace:PocketDrop.Core"
+        xmlns:core="using:PocketDrop.Core"
+        x:Class="PocketDrop.UI.ConfirmWindow"
         Title="{core:T confirm.title}" Width="380" SizeToContent="Height"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ResizeMode="NoResize" Topmost="True" ShowInTaskbar="True" ShowActivated="True"
-        WindowStartupLocation="Manual">
-    <Border Background="{StaticResource PopupBg}" CornerRadius="16" Margin="12" Padding="18">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.35" />
-        </Border.Effect>
+        SystemDecorations="None" TransparencyLevelHint="Transparent" Background="Transparent"
+        CanResize="False" Topmost="True" ShowInTaskbar="True" ShowActivated="True"
+        WindowStartupLocation="Manual" Icon="avares://PocketDrop/Assets/app.png">
+    <Border Background="{StaticResource PopupBg}" CornerRadius="16" Margin="12" Padding="18"
+            BoxShadow="0 4 24 0 #59000000">
         <StackPanel>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Image Source="pack://application:,,,/PocketDrop;component/Assets/app.png" Width="40" Height="40" VerticalAlignment="Top" />
+            <Grid ColumnDefinitions="Auto,*">
+                <Image Source="avares://PocketDrop/Assets/app.png" Width="40" Height="40" VerticalAlignment="Top" />
                 <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                    <TextBlock Text="{core:T confirm.title}" Foreground="{StaticResource PopupText}"
-                               FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock Text="{core:T confirm.title}" Foreground="{StaticResource PopupText}" FontSize="15" FontWeight="SemiBold" />
                     <TextBlock x:Name="BodyText" Foreground="{StaticResource PopupText}" FontSize="13" Margin="0,3,0,0" />
                     <TextBlock x:Name="ViaText" Foreground="{StaticResource PopupTextSecondary}" FontSize="12" Margin="0,2,0,0" />
                 </StackPanel>
@@ -41,15 +34,10 @@
                 </StackPanel>
             </Border>
 
-            <Grid Margin="0,14,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="10" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Button x:Name="DeclineButton" Content="{core:T confirm.decline}" Style="{StaticResource PopupSecondaryButton}"
+            <Grid ColumnDefinitions="*,10,*" Margin="0,14,0,0">
+                <Button x:Name="DeclineButton" Content="{core:T confirm.decline}" Classes="popup" HorizontalAlignment="Stretch"
                         Click="OnDecline" IsCancel="True" />
-                <Button x:Name="AcceptButton" Grid.Column="2" Content="{core:T confirm.accept}" Style="{StaticResource PrimaryButton}"
+                <Button x:Name="AcceptButton" Grid.Column="2" Content="{core:T confirm.accept}" Classes="primary" HorizontalAlignment="Stretch"
                         Click="OnAccept" IsDefault="True" />
             </Grid>
         </StackPanel>

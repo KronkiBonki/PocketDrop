@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -27,7 +28,13 @@ namespace PocketDrop.Transport
     public sealed partial class CloudflareTunnel : IAsyncDisposable
     {
         private const string ReleaseApi = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
-        private const string AssetName = "cloudflared-windows-amd64.exe";
+        private static string AssetName =>
+            OperatingSystem.IsWindows() ? "cloudflared-windows-amd64.exe"
+            : RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "cloudflared-linux-arm64"
+            : "cloudflared-linux-amd64";
+
+        /// <summary>"cloudflared.exe" on Windows, "cloudflared" elsewhere.</summary>
+        private static string ExeName => OperatingSystem.IsWindows() ? "cloudflared.exe" : "cloudflared";
         private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan RefreshBinaryAfter = TimeSpan.FromDays(60);
 
@@ -239,10 +246,10 @@ namespace PocketDrop.Transport
 
         private async Task<string> EnsureBinaryAsync(CancellationToken ct)
         {
-            var bundled = Path.Combine(AppContext.BaseDirectory, "cloudflared.exe");
+            var bundled = Path.Combine(AppContext.BaseDirectory, ExeName);
             if (File.Exists(bundled)) return bundled;
 
-            var exe = Path.Combine(ToolDir, "cloudflared.exe");
+            var exe = Path.Combine(ToolDir, ExeName);
             if (File.Exists(exe))
             {
                 if (DateTime.UtcNow - File.GetLastWriteTimeUtc(exe) < RefreshBinaryAfter) return exe;
@@ -275,7 +282,7 @@ namespace PocketDrop.Transport
                 JsonElement? found = null;
                 foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
                     if (asset.GetProperty("name").GetString() == AssetName) { found = asset; break; }
-                if (found is not { } a) throw new InvalidDataException("cloudflared for Windows was not found in Cloudflare's release.");
+                if (found is not { } a) throw new InvalidDataException($"{AssetName} was not found in Cloudflare's release.");
                 downloadUrl = a.GetProperty("browser_download_url").GetString()!;
                 size = a.GetProperty("size").GetInt64();
                 if (a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String &&
@@ -318,6 +325,8 @@ namespace PocketDrop.Transport
                     throw new InvalidDataException("The downloaded cloudflared is damaged (checksum mismatch).");
                 }
             }
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.Move(tmp, target, overwrite: true);
             Log.Info($"Downloaded cloudflared ({size} bytes{(sha256 != null ? ", sha256 verified" : "")})");
         }

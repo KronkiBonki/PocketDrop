@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Windows.Markup;
+using Avalonia.Markup.Xaml;
 
 namespace PocketDrop.Core
 {
@@ -74,8 +74,10 @@ namespace PocketDrop.Core
 
             ["section.bt"] = ("Bluetooth", "Bluetooth"),
             ["bt.enable"] = ("Receive over Bluetooth", "Получаване през Bluetooth"),
-            ["bt.hint"] = ("Pair the phone with this PC once in Windows Bluetooth settings. Bluetooth is slower than Wi-Fi but works without a network.",
-                "Сдвои телефона с компютъра веднъж от настройките за Bluetooth в Windows. Bluetooth е по-бавен от Wi-Fi, но работи без мрежа."),
+            ["bt.hint"] = ("Pair the phone with this PC once in the Bluetooth settings. Bluetooth is slower than Wi-Fi but works without a network.",
+                "Сдвои телефона с компютъра веднъж от настройките за Bluetooth. Bluetooth е по-бавен от Wi-Fi, но работи без мрежа."),
+            ["bt.notSupported"] = ("Bluetooth receiving is only available on Windows for now. Use Wi-Fi on this PC.",
+                "Получаването през Bluetooth засега работи само на Windows. Използвай Wi-Fi на този компютър."),
             ["bt.settings"] = ("Bluetooth settings", "Настройки за Bluetooth"),
             ["bt.running"] = ("Bluetooth is on and visible to paired phones.", "Bluetooth е включен и видим за сдвоени телефони."),
             ["bt.noAdapter"] = ("No Bluetooth adapter found on this PC.", "Не е намерен Bluetooth адаптер на този компютър."),
@@ -90,11 +92,11 @@ namespace PocketDrop.Core
             ["folder.pick"] = ("Choose where received files are saved", "Избери къде да се записват получените файлове"),
 
             ["section.options"] = ("Options", "Опции"),
-            ["opt.openExplorer"] = ("Open the folder in File Explorer when a drop finishes", "Отваряй папката във File Explorer, когато приключи"),
+            ["opt.openExplorer"] = ("Open the folder when a drop finishes", "Отваряй папката, когато приключи"),
             ["opt.autostart"] = ("Start automatically when the PC starts (in the background)",
                 "Стартирай автоматично при пускане на компютъра (на заден план)"),
-            ["opt.autostartHint"] = ("No window opens: PocketDrop waits in the tray (under ^ next to the clock), ready to receive.",
-                "Не се отваря прозорец: PocketDrop чака до часовника (под ^), готов да получава."),
+            ["opt.autostartHint"] = ("No window opens: PocketDrop waits as an icon next to the clock, ready to receive.",
+                "Не се отваря прозорец: PocketDrop чака като иконка до часовника, готов да получава."),
             ["opt.language"] = ("Language (restart to apply)", "Език (след рестарт)"),
             ["opt.lang.auto"] = ("Automatic", "Автоматично"),
 
@@ -105,8 +107,8 @@ namespace PocketDrop.Core
             ["tray.open"] = ("Open PocketDrop", "Отвори PocketDrop"),
             ["tray.folder"] = ("Open receive folder", "Отвори папката за получаване"),
             ["tray.quit"] = ("Quit", "Изход"),
-            ["tray.hidden"] = ("PocketDrop keeps running in the background. Open it from this icon (under ^) or the desktop shortcut.",
-                "PocketDrop продължава да работи на заден план. Отвори го от тази иконка (под ^) или от прекия път на работния плот."),
+            ["tray.hidden"] = ("PocketDrop keeps running in the background. Open it again from its icon next to the clock.",
+                "PocketDrop продължава да работи на заден план. Отвори го отново от иконката до часовника."),
 
             ["confirm.title"] = ("Incoming drop", "Входящи файлове"),
             ["confirm.body"] = ("{0} wants to send you {1} ({2}).", "{0} иска да ти изпрати {1} ({2})."),
@@ -147,8 +149,8 @@ namespace PocketDrop.Core
                 "Имаш {0}. Обновяването запазва настройките и папките. Windows ще поиска разрешение веднъж."),
             ["update.button"] = ("Update", "Обнови"),
             ["update.download"] = ("Download", "Изтегли"),
-            ["update.portable"] = ("This is the portable version: download the new one and replace PocketDrop.exe.",
-                "Това е преносимата версия: изтегли новата и замени PocketDrop.exe."),
+            ["update.portable"] = ("Download the new version from the release page and replace this one.",
+                "Изтегли новата версия от страницата на изданието и замени тази."),
             ["update.downloading"] = ("Downloading… {0}%", "Изтегляне… {0}%"),
             ["update.installing"] = ("Installing — PocketDrop will restart by itself…", "Инсталиране — PocketDrop ще се рестартира сам…"),
             ["update.failed"] = ("Update failed: {0}", "Обновяването не успя: {0}"),
@@ -171,12 +173,11 @@ namespace PocketDrop.Core
     }
 
     /// <summary>XAML: <c>Text="{core:T confirm.accept}"</c></summary>
-    [MarkupExtensionReturnType(typeof(string))]
     public sealed class TExtension : MarkupExtension
     {
         public TExtension() { }
         public TExtension(string key) => Key = key;
-        [ConstructorArgument("key")] public string Key { get; set; } = "";
+        public string Key { get; set; } = "";
         public override object ProvideValue(IServiceProvider serviceProvider) => Loc.T(Key);
     }
 }

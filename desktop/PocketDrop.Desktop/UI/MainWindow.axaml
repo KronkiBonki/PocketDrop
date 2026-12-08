@@ -1,0 +1,172 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="using:PocketDrop.Core"
+        xmlns:ui="using:PocketDrop.UI"
+        x:Class="PocketDrop.UI.MainWindow"
+        Title="PocketDrop" Width="600" Height="760" MinWidth="480" MinHeight="420"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource WindowBg}"
+        Icon="avares://PocketDrop/Assets/app.png">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,20,24,12">
+
+            <!-- Header -->
+            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,18">
+                <Image Source="avares://PocketDrop/Assets/app.png" Width="48" Height="48" />
+                <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="PocketDrop" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource Success}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="StatusText" Classes="hint" FontSize="13" Margin="6,0,0,0" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <!-- Update available -->
+            <Border x:Name="UpdateBanner" Classes="card" Background="#EEF5FF" BorderBrush="{StaticResource Accent}" IsVisible="False">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock x:Name="UpdateTitle" Classes="cardTitle" Margin="0,0,0,2" />
+                        <TextBlock x:Name="UpdateHint" Classes="hint" />
+                        <ProgressBar x:Name="UpdateProgress" Classes="slim" Background="#D6E6FA" Maximum="100" Margin="0,8,0,0" IsVisible="False" />
+                        <TextBlock x:Name="UpdateError" Classes="error" IsVisible="False" />
+                    </StackPanel>
+                    <Button x:Name="UpdateButton" Grid.Column="1" Content="{core:T update.button}" Classes="primary"
+                            VerticalAlignment="Center" Padding="22,9" Click="OnUpdate" />
+                </Grid>
+            </Border>
+
+            <!-- This PC -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.pc}" Classes="cardTitle" />
+                    <TextBlock Text="{core:T pc.name}" Classes="hint" Margin="0,0,0,4" />
+                    <TextBox x:Name="NameBox" LostFocus="OnNameChanged" MaxLength="40" />
+                    <TextBlock Text="{core:T pc.address}" Classes="hint" Margin="0,10,0,2" />
+                    <TextBlock x:Name="AddressText" FontSize="13" Foreground="{StaticResource TextPrimary}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Receive folder -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.folder}" Classes="cardTitle" />
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock x:Name="FolderText" FontSize="13" Foreground="{StaticResource TextPrimary}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <Button Grid.Column="1" Content="{core:T folder.open}" Classes="secondary" Margin="8,0,0,0" Click="OnOpenFolder" />
+                        <Button Grid.Column="2" Content="{core:T folder.change}" Classes="secondary" Margin="8,0,0,0" Click="OnChangeFolder" />
+                    </Grid>
+                    <TextBlock Text="{core:T folder.hint}" Classes="hint" Margin="0,8,0,0" />
+                    <TextBlock x:Name="FolderError" Classes="error" IsVisible="False" />
+                </StackPanel>
+            </Border>
+
+            <!-- Wi-Fi -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.wifi}" Classes="cardTitle" />
+                    <CheckBox x:Name="WifiBox" Content="{core:T wifi.enable}" Click="OnWifiToggled" />
+                    <TextBlock Text="{core:T wifi.hint}" Classes="hint" Margin="0,4,0,0" />
+                    <TextBlock x:Name="WifiError" Classes="error" IsVisible="False" />
+                </StackPanel>
+            </Border>
+
+            <!-- Browser / iPhone -->
+            <Border x:Name="BrowserCard" Classes="card">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="{core:T section.browser}" Classes="cardTitle" />
+                        <TextBlock Text="{core:T browser.hint}" Classes="hint" />
+                        <TextBlock x:Name="UrlText" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Accent}"
+                                   Margin="0,8,0,0" Cursor="Hand" PointerReleased="OnUrlClick" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="6"
+                            BorderBrush="{StaticResource CardBorder}" BorderThickness="1">
+                        <Image x:Name="QrImage" Width="150" Height="150" RenderOptions.BitmapInterpolationMode="None" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- From anywhere (Cloudflare tunnel) -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.remote}" Classes="cardTitle" />
+                    <CheckBox x:Name="RemoteBox" Content="{core:T remote.enable}" Click="OnRemoteToggled" />
+                    <TextBlock Text="{core:T remote.hint}" Classes="hint" Margin="0,4,0,0" />
+                    <Grid x:Name="RemotePanel" ColumnDefinitions="*,Auto" Margin="0,12,0,0" IsVisible="False">
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                            <TextBlock x:Name="RemoteStatus" FontSize="13" Foreground="{StaticResource TextPrimary}" />
+                            <ProgressBar x:Name="RemoteProgress" Classes="slim" Background="#E3E3E8" Maximum="100" Margin="0,8,0,0" IsVisible="False" />
+                            <TextBlock x:Name="RemoteLink" FontSize="12.5" Foreground="{StaticResource Accent}"
+                                       Margin="0,8,0,0" Cursor="Hand" PointerReleased="OnRemoteLinkClick" IsVisible="False" />
+                            <StackPanel x:Name="RemoteButtons" Orientation="Horizontal" Margin="0,10,0,0" IsVisible="False">
+                                <Button x:Name="CopyRemoteButton" Content="{core:T remote.copy}" Classes="secondary" Click="OnCopyRemote" />
+                                <Button Content="{core:T remote.newLink}" ToolTip.Tip="{core:T remote.newLinkTip}" Classes="secondary"
+                                        Margin="8,0,0,0" Click="OnNewRemoteLink" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Border x:Name="RemoteQrBorder" Grid.Column="1" Background="White" CornerRadius="8" Padding="6" VerticalAlignment="Top"
+                                BorderBrush="{StaticResource CardBorder}" BorderThickness="1" IsVisible="False">
+                            <Image x:Name="RemoteQr" Width="150" Height="150" RenderOptions.BitmapInterpolationMode="None" />
+                        </Border>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Bluetooth -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.bt}" Classes="cardTitle" />
+                    <CheckBox x:Name="BtBox" Content="{core:T bt.enable}" Click="OnBluetoothToggled" />
+                    <TextBlock x:Name="BtStatus" Classes="hint" Margin="0,4,0,0" />
+                    <TextBlock x:Name="BtHint" Text="{core:T bt.hint}" Classes="hint" Margin="0,4,0,0" />
+                    <Button x:Name="BtSettingsButton" Content="{core:T bt.settings}" Classes="secondary" HorizontalAlignment="Left"
+                            Margin="0,10,0,0" Click="OnBluetoothSettings" />
+                </StackPanel>
+            </Border>
+
+            <!-- Recent -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.recent}" Classes="cardTitle" />
+                    <TextBlock x:Name="RecentEmpty" Text="{core:T recent.empty}" Classes="hint" />
+                    <ItemsControl x:Name="RecentList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="ui:RecentItem">
+                                <Button Classes="row" Click="OnRecentClick" Tag="{Binding Name}" Margin="0,2">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{StaticResource TextPrimary}"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="hint" Margin="12,0,0,0" TextWrapping="NoWrap" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Options -->
+            <Border Classes="card">
+                <StackPanel>
+                    <TextBlock Text="{core:T section.options}" Classes="cardTitle" />
+                    <CheckBox x:Name="ExplorerBox" Content="{core:T opt.openExplorer}" Click="OnOptionsChanged" />
+                    <CheckBox x:Name="AutostartBox" Content="{core:T opt.autostart}" Click="OnOptionsChanged" />
+                    <TextBlock Text="{core:T opt.autostartHint}" Classes="hint" Margin="28,0,0,4" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <TextBlock Text="{core:T opt.language}" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" />
+                        <ComboBox x:Name="LanguageBox" Width="160" Margin="10,0,0,0" SelectionChanged="OnLanguageChanged" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <TextBlock x:Name="CurrentVersionText" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}" />
+                        <Button x:Name="CheckUpdatesButton" Content="{core:T update.check}" Classes="secondary"
+                                Margin="12,0,0,0" Click="OnCheckUpdates" />
+                    </StackPanel>
+                    <TextBlock x:Name="UpdateStatus" Classes="hint" Margin="0,6,0,0" IsVisible="False" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="VersionText" Classes="hint" HorizontalAlignment="Center" Margin="0,4,0,8" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

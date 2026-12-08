@@ -86,7 +86,8 @@ namespace PocketDrop.Core
         {
             var r = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             var p = Path.GetFullPath(path);
-            return p.StartsWith(r, StringComparison.OrdinalIgnoreCase);
+            // Windows paths ignore case; Linux paths don't.
+            return p.StartsWith(r, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         }
     }
 }

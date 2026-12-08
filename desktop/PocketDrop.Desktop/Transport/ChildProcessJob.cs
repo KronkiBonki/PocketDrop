@@ -14,6 +14,8 @@ namespace PocketDrop.Transport
 
         public static void Add(Process process)
         {
+            // Job objects are Windows-only. On Linux the tunnel is stopped when PocketDrop quits normally.
+            if (!OperatingSystem.IsWindows()) return;
             var job = Job.Value;
             if (job == IntPtr.Zero) return;
             try { AssignProcessToJobObject(job, process.Handle); }

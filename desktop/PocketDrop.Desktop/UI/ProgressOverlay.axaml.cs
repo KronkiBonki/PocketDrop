@@ -1,6 +1,9 @@
 using System;
-using System.Windows;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
 using PocketDrop.Core;
 
 namespace PocketDrop.UI
@@ -14,6 +17,13 @@ namespace PocketDrop.UI
         private DateTime _lastTick = DateTime.UtcNow;
         private double _speed; // bytes per second, smoothed
 
+        /// <summary>Only for the Avalonia designer.</summary>
+        public ProgressOverlay()
+        {
+            InitializeComponent();
+            Session = null!;
+        }
+
         public ProgressOverlay(ReceiveSession session)
         {
             InitializeComponent();
@@ -21,7 +31,7 @@ namespace PocketDrop.UI
             TitleText.Text = Loc.F("progress.from", session.Offer.Device ?? "?");
             _timer.Tick += (_, _) => Refresh();
             _autoClose.Tick += (_, _) => Close();
-            Loaded += (_, _) =>
+            Opened += (_, _) =>
             {
                 PopupPlacement.TopRight(this);
                 Refresh();
@@ -36,6 +46,9 @@ namespace PocketDrop.UI
         }
 
         public ReceiveSession Session { get; }
+
+        private static IBrush Brush(string key) =>
+            Application.Current!.TryFindResource(key, out var value) && value is IBrush b ? b : Brushes.Gray;
 
         private void Refresh()
         {
@@ -75,43 +88,41 @@ namespace PocketDrop.UI
             _timer.Stop();
             Refresh();
             var s = Session;
-            CloseButton.ToolTip = null;
+            ToolTip.SetTip(CloseButton, null);
 
             switch (s.State)
             {
                 case SessionState.Completed:
                     Bar.Value = Bar.Maximum;
-                    Bar.Foreground = (System.Windows.Media.Brush)FindResource("Success");
-                    AppIcon.Visibility = Visibility.Collapsed;
-                    DoneBadge.Visibility = DoneMark.Visibility = Visibility.Visible;
+                    Bar.Foreground = Brush("Success");
+                    AppIcon.IsVisible = false;
+                    DoneBadge.IsVisible = DoneMark.IsVisible = true;
                     TitleText.Text = Loc.F("progress.done", s.SavedCount == 1 ? Loc.T("confirm.oneFile") : Loc.F("confirm.files", s.SavedCount));
                     FileText.Text = s.FolderName;
                     StatsText.Text = Loc.Size(s.TotalBytes) + " · " + (s.Offer.Device ?? "");
-                    OpenFolderButton.Visibility = Host().Settings.OpenExplorerWhenDone ? Visibility.Collapsed : Visibility.Visible;
+                    OpenFolderButton.IsVisible = !App.Current.Host.Settings.OpenExplorerWhenDone;
                     _autoClose.Start();
                     break;
 
                 default:
-                    Bar.Foreground = (System.Windows.Media.Brush)FindResource("Danger");
+                    Bar.Foreground = Brush("Danger");
                     TitleText.Text = s.State == SessionState.Cancelled ? Loc.T("progress.cancelled") : Loc.T("progress.failed");
                     FileText.Text = s.Error ?? "";
                     StatsText.Text = s.SavedCount > 0 ? Loc.F("progress.keptFiles", s.SavedCount) : "";
-                    OpenFolderButton.Visibility = s.SavedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    OpenFolderButton.IsVisible = s.SavedCount > 0;
                     _autoClose.Interval = TimeSpan.FromSeconds(10);
                     _autoClose.Start();
                     break;
             }
         }
 
-        private static ReceiverHost Host() => App.Current.Host;
-
-        private void OnOpenFolder(object sender, RoutedEventArgs e)
+        private void OnOpenFolder(object? sender, RoutedEventArgs e)
         {
             SystemHelpers.OpenFolder(Session.FolderPath);
             Close();
         }
 
-        private void OnClose(object sender, RoutedEventArgs e)
+        private void OnClose(object? sender, RoutedEventArgs e)
         {
             if (Session.State == SessionState.Receiving) Session.Cancel();
             else Close();

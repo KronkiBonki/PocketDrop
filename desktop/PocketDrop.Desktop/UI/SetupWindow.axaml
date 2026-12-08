@@ -1,0 +1,51 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="using:PocketDrop.Core"
+        x:Class="PocketDrop.UI.SetupWindow"
+        Title="PocketDrop" Width="520" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource WindowBg}"
+        Icon="avares://PocketDrop/Assets/app.png">
+    <StackPanel Margin="28,24">
+        <StackPanel Orientation="Horizontal">
+            <Image Source="avares://PocketDrop/Assets/app.png" Width="52" Height="52" />
+            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="{core:T setup.title}" FontSize="21" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                <TextBlock Text="{core:T setup.subtitle}" Classes="hint" FontSize="13" />
+            </StackPanel>
+        </StackPanel>
+
+        <StackPanel x:Name="BluetoothQuestion">
+            <TextBlock Text="{core:T setup.btQuestion}" Classes="cardTitle" Margin="0,24,0,8" />
+
+            <RadioButton x:Name="BtYes" GroupName="bt" Classes="choice" Margin="0,0,0,8">
+                <StackPanel>
+                    <TextBlock Text="{core:T setup.btYes}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                    <TextBlock Text="{core:T setup.btYesHint}" Classes="hint" Margin="0,2,0,0" />
+                </StackPanel>
+            </RadioButton>
+
+            <RadioButton x:Name="BtNo" GroupName="bt" Classes="choice">
+                <StackPanel>
+                    <TextBlock Text="{core:T setup.btNo}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" />
+                    <TextBlock Text="{core:T setup.btNoHint}" Classes="hint" Margin="0,2,0,0" />
+                </StackPanel>
+            </RadioButton>
+
+            <TextBlock x:Name="AdapterText" Classes="hint" Margin="2,8,0,0" />
+        </StackPanel>
+
+        <TextBlock Text="{core:T setup.folderQuestion}" Classes="cardTitle" Margin="0,22,0,8" />
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBox x:Name="FolderBox" VerticalContentAlignment="Center" />
+            <Button Grid.Column="1" Content="{core:T folder.change}" Classes="secondary" Margin="8,0,0,0" Click="OnBrowse" />
+        </Grid>
+        <TextBlock Text="{core:T folder.hint}" Classes="hint" Margin="2,6,0,0" />
+        <TextBlock x:Name="FolderError" Classes="error" IsVisible="False" />
+
+        <CheckBox x:Name="AutostartBox" Content="{core:T opt.autostart}" IsChecked="True" Margin="0,18,0,0" FontWeight="SemiBold" />
+        <TextBlock Text="{core:T opt.autostartHint}" Classes="hint" Margin="28,2,0,0" />
+
+        <Button Content="{core:T setup.finish}" Classes="primary" HorizontalAlignment="Right"
+                Margin="0,26,0,0" Padding="22,9" FontSize="14" Click="OnFinish" IsDefault="True" />
+    </StackPanel>
+</Window>

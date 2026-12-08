@@ -1,68 +1,84 @@
 using System;
+using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Platform;
+using Avalonia.Threading;
 using PocketDrop.Core;
 using PocketDrop.UI;
-using Forms = System.Windows.Forms;
 
 namespace PocketDrop
 {
     public partial class App : Application, IReceiverUi
     {
         private const string InstanceName = "PocketDrop.SingleInstance.v1";
-        private const string ShowEventName = "PocketDrop.ShowMainWindow.v1";
+        /// <summary>A second copy of PocketDrop connects here to ask the running one to show its window.</summary>
+        private const string ShowPipeName = "PocketDrop.ShowMainWindow.v1";
 
         private Mutex? _instanceMutex;
-        private EventWaitHandle? _showEvent;
-        private Forms.NotifyIcon? _tray;
+        private CancellationTokenSource? _showPipeCts;
+        private TrayIcon? _tray;
+        private NativeMenuItem? _updateMenuItem;
         private MainWindow? _main;
         private ProgressOverlay? _overlay;
         private bool _trayTipShown;
 
         public ReceiverHost Host { get; private set; } = null!;
-        public static new App Current => (App)Application.Current;
+        public static new App Current => (App)Application.Current!;
 
-        /// <summary>Set by tests that only need the XAML resources, so no receiver/tray/settings are touched.</summary>
-        internal static bool ResourcesOnly { get; set; }
+        private IClassicDesktopStyleApplicationLifetime Desktop =>
+            (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime!;
 
-        protected override async void OnStartup(StartupEventArgs e)
+        public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+        public override void OnFrameworkInitializationCompleted()
         {
-            base.OnStartup(e);
-            if (ResourcesOnly) return;
+            base.OnFrameworkInitializationCompleted();
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                var args = desktop.Args ?? Array.Empty<string>();
+                Dispatcher.UIThread.Post(async () => await StartAsync(args));
+            }
+        }
 
+        private async Task StartAsync(string[] args)
+        {
             _instanceMutex = new Mutex(true, InstanceName, out var isFirst);
             if (!isFirst)
             {
                 // Already running: bring the existing window up and exit.
-                try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { }
-                Shutdown();
+                await AskRunningCopyToShowAsync();
+                Desktop.Shutdown();
                 return;
             }
 
-            DispatcherUnhandledException += (_, args) =>
+            Dispatcher.UIThread.UnhandledException += (_, e) =>
             {
-                Log.Error("Unhandled UI exception", args.Exception);
-                args.Handled = true;
+                Log.Error("Unhandled UI exception", e.Exception);
+                e.Handled = true;
             };
-            TaskScheduler.UnobservedTaskException += (_, args) =>
+            TaskScheduler.UnobservedTaskException += (_, e) =>
             {
-                Log.Error("Unobserved task exception", args.Exception);
-                args.SetObserved();
+                Log.Error("Unobserved task exception", e.Exception);
+                e.SetObserved();
             };
 
             var settings = Settings.Load();
-            ApplyInstallerDefaults(settings, e.Args);
+            ApplyInstallerDefaults(settings, args);
             Loc.Init(settings.Language);
 
             if (!settings.SetupDone)
             {
                 var setup = new SetupWindow(settings);
-                if (setup.ShowDialog() != true)
+                if (!await setup.RunAsync())
                 {
-                    Shutdown();
+                    Desktop.Shutdown();
                     return;
                 }
                 settings.SetupDone = true;
@@ -74,14 +90,13 @@ namespace PocketDrop
             Host = new ReceiverHost(settings, this);
             CreateTray();
             await Host.StartAsync();
-            Log.Info($"{AppInfo.AppName} started. Wi-Fi={Host.WifiRunning} Bluetooth={Host.BluetoothRunning}");
+            Log.Info($"{AppInfo.AppName} started on {Environment.OSVersion}. Wi-Fi={Host.WifiRunning} Bluetooth={Host.BluetoothRunning}");
 
             StartShowListener();
-            if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)) ShowMain();
+            if (!args.Contains("--tray", StringComparer.OrdinalIgnoreCase)) ShowMain();
 
-            if (e.Args.Contains("--updated", StringComparer.OrdinalIgnoreCase))
-                _tray?.ShowBalloonTip(4000, AppInfo.AppName, Loc.F("update.done", UpdateService.CurrentVersion.ToString(3)),
-                    Forms.ToolTipIcon.Info);
+            if (args.Contains("--updated", StringComparer.OrdinalIgnoreCase))
+                Notify(Loc.F("update.done", UpdateService.CurrentVersion.ToString(3)));
             StartUpdateChecks();
         }
 
@@ -89,7 +104,6 @@ namespace PocketDrop
 
         private static readonly TimeSpan UpdateInterval = TimeSpan.FromHours(6);
         private DispatcherTimer? _updateTimer;
-        private Forms.ToolStripMenuItem? _updateMenuItem;
         private Version? _updateTipShownFor;
 
         public UpdateService? Updater { get; private set; }
@@ -127,29 +141,40 @@ namespace PocketDrop
                 return null;
             }
 
-            if (_updateMenuItem != null)
+            if (_updateMenuItem != null && _tray?.Menu is { } menu)
             {
-                _updateMenuItem.Visible = AvailableUpdate != null;
-                if (AvailableUpdate != null) _updateMenuItem.Text = Loc.F("update.tray", AvailableUpdate.Version.ToString(3));
+                // The "Update to x.y.z" entry is only in the menu while there is an update.
+                var shown = menu.Items.Contains(_updateMenuItem);
+                if (AvailableUpdate != null)
+                {
+                    _updateMenuItem.Header = Loc.F("update.tray", AvailableUpdate.Version.ToString(3));
+                    if (!shown) menu.Items.Insert(2, _updateMenuItem);
+                }
+                else if (shown)
+                {
+                    menu.Items.Remove(_updateMenuItem);
+                }
             }
-            if (AvailableUpdate != null && !manual && _updateTipShownFor != AvailableUpdate.Version && _tray != null)
+            if (AvailableUpdate != null && !manual && _updateTipShownFor != AvailableUpdate.Version)
             {
                 _updateTipShownFor = AvailableUpdate.Version;
-                _tray.ShowBalloonTip(5000, AppInfo.AppName, Loc.F("update.tip", AvailableUpdate.Version.ToString(3)),
-                    Forms.ToolTipIcon.Info);
+                Notify(Loc.F("update.tip", AvailableUpdate.Version.ToString(3)));
             }
             UpdateStateChanged?.Invoke();
             return AvailableUpdate != null;
         }
 
-        /// <summary>Downloads the new installer, runs it silently and quits; the installer starts the new version.</summary>
+        /// <summary>
+        /// Windows installer: downloads the new installer, runs it silently and quits; the installer starts the new version.
+        /// Anything else (portable zip, Linux): opens the release page.
+        /// </summary>
         /// <returns>null when the installer was started, otherwise a message for the user.</returns>
         public async Task<string?> InstallUpdateAsync(IProgress<double> progress)
         {
             var update = AvailableUpdate;
             if (Updater == null || update == null) return null;
 
-            if (!UpdateService.IsInstalled)
+            if (!OperatingSystem.IsWindows() || !UpdateService.IsInstalled)
             {
                 SystemHelpers.OpenUri(update.PageUrl);
                 return Loc.T("update.portable");
@@ -187,7 +212,7 @@ namespace PocketDrop
         }
 
         /// <summary>
-        /// The installer passes its answers on the command line on first launch:
+        /// The Windows installer passes its answers on the command line on first launch:
         /// <c>--bluetooth=yes|no --folder="D:\Drops"</c>.
         /// </summary>
         private static void ApplyInstallerDefaults(Settings settings, string[] args)
@@ -222,46 +247,93 @@ namespace PocketDrop
             }
         }
 
+        // ---- Single instance -------------------------------------------------------------------
+        // Named pipes work on Windows and Linux (on Linux .NET uses a Unix socket under /tmp).
+
+        private static async Task AskRunningCopyToShowAsync()
+        {
+            try
+            {
+                await using var client = new NamedPipeClientStream(".", ShowPipeName, PipeDirection.Out);
+                await client.ConnectAsync(1500);
+                await client.WriteAsync(new byte[] { 1 });
+            }
+            catch (Exception ex)
+            {
+                Log.Info($"Could not reach the running PocketDrop: {ex.Message}");
+            }
+        }
+
         private void StartShowListener()
         {
-            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-            var thread = new Thread(() =>
+            _showPipeCts = new CancellationTokenSource();
+            var ct = _showPipeCts.Token;
+            _ = Task.Run(async () =>
             {
-                while (_showEvent.WaitOne())
-                    Dispatcher.BeginInvoke(ShowMain);
-            }) { IsBackground = true, Name = "ShowListener" };
-            thread.Start();
+                while (!ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await using var server = new NamedPipeServerStream(ShowPipeName, PipeDirection.In, 1,
+                            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                        await server.WaitForConnectionAsync(ct);
+                        var buffer = new byte[1];
+                        await server.ReadAsync(buffer, ct);
+                        Dispatcher.UIThread.Post(ShowMain);
+                    }
+                    catch (OperationCanceledException) { return; }
+                    catch (Exception ex)
+                    {
+                        Log.Error("Show listener failed", ex);
+                        try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { return; }
+                    }
+                }
+            }, ct);
         }
+
+        // ---- Tray icon ---------------------------------------------------------------------------
+
+        private static WindowIcon LoadIcon() =>
+            new(AssetLoader.Open(new Uri("avares://PocketDrop/Assets/app.png")));
 
         private void CreateTray()
         {
-            var iconStream = GetResourceStream(new Uri("pack://application:,,,/PocketDrop;component/Assets/app.ico"))!.Stream;
-            var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add(Loc.T("tray.open"), null, (_, _) => ShowMain());
-            menu.Items.Add(Loc.T("tray.folder"), null, (_, _) =>
-            {
-                System.IO.Directory.CreateDirectory(Host.Settings.BaseFolder);
-                SystemHelpers.OpenFolder(Host.Settings.BaseFolder);
-            });
-            _updateMenuItem = new Forms.ToolStripMenuItem("", null, (_, _) => ShowMain()) { Visible = false };
-            _updateMenuItem.Font = new System.Drawing.Font(_updateMenuItem.Font, System.Drawing.FontStyle.Bold);
-            menu.Items.Add(_updateMenuItem);
-            menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add(Loc.T("tray.quit"), null, async (_, _) => await QuitAsync());
+            var menu = new NativeMenu();
 
-            _tray = new Forms.NotifyIcon
+            var open = new NativeMenuItem(Loc.T("tray.open"));
+            open.Click += (_, _) => ShowMain();
+            menu.Items.Add(open);
+
+            var folder = new NativeMenuItem(Loc.T("tray.folder"));
+            folder.Click += (_, _) =>
             {
-                Icon = new System.Drawing.Icon(iconStream),
-                Text = $"{AppInfo.AppName} — {Loc.T("status.ready")}",
-                ContextMenuStrip = menu,
-                Visible = true,
+                Directory.CreateDirectory(Host.Settings.BaseFolder);
+                SystemHelpers.OpenFolder(Host.Settings.BaseFolder);
             };
-            _tray.BalloonTipClicked += (_, _) => ShowMain();
-            _tray.MouseClick += (_, args) =>
+            menu.Items.Add(folder);
+
+            _updateMenuItem = new NativeMenuItem("");
+            _updateMenuItem.Click += (_, _) => ShowMain();
+
+            menu.Items.Add(new NativeMenuItemSeparator());
+
+            var quit = new NativeMenuItem(Loc.T("tray.quit"));
+            quit.Click += async (_, _) => await QuitAsync();
+            menu.Items.Add(quit);
+
+            _tray = new TrayIcon
             {
-                if (args.Button == Forms.MouseButtons.Left) ShowMain();
+                Icon = LoadIcon(),
+                ToolTipText = $"{AppInfo.AppName} — {Loc.T("status.ready")}",
+                Menu = menu,
+                IsVisible = true,
             };
+            _tray.Clicked += (_, _) => ShowMain();
+            TrayIcon.SetIcons(this, new TrayIcons { _tray });
         }
+
+        /// <summary>A small message next to the clock (Linux: desktop notification).</summary>
+        private static void Notify(string message) => SystemHelpers.Notify(AppInfo.AppName, message);
 
         public void ShowMain()
         {
@@ -283,50 +355,47 @@ namespace PocketDrop
 
         private void OnMainHiding()
         {
-            if (_trayTipShown || _tray == null) return;
+            if (_trayTipShown) return;
             _trayTipShown = true;
-            _tray.ShowBalloonTip(3000, AppInfo.AppName, Loc.T("tray.hidden"), Forms.ToolTipIcon.Info);
+            Notify(Loc.T("tray.hidden"));
         }
 
         public bool IsQuitting { get; private set; }
 
-        protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
-        {
-            IsQuitting = true;
-            base.OnSessionEnding(e);
-        }
-
         public async Task QuitAsync()
         {
+            if (IsQuitting && _tray == null) return;
             IsQuitting = true;
+            _showPipeCts?.Cancel();
             if (_tray != null)
             {
-                _tray.Visible = false;
+                _tray.IsVisible = false;
                 _tray.Dispose();
+                _tray = null;
             }
             if (Host != null) await Host.DisposeAsync();
-            Shutdown();
+            Desktop.Shutdown();
         }
 
         // ---- IReceiverUi -------------------------------------------------------------------
 
         Task<bool> IReceiverUi.ConfirmAsync(TransferOffer offer, string folderName, CancellationToken ct) =>
-            Dispatcher.InvokeAsync(() => new ConfirmWindow(offer, folderName).AskAsync(ct)).Task.Unwrap();
+            Dispatcher.UIThread.InvokeAsync(() => new ConfirmWindow(offer, folderName).AskAsync(ct));
 
         void IReceiverUi.TransferStarted(ReceiveSession session) =>
-            Dispatcher.BeginInvoke(() =>
+            Dispatcher.UIThread.Post(() =>
             {
                 _overlay?.Close();
                 _overlay = new ProgressOverlay(session);
                 _overlay.Closed += (_, _) => { if (_overlay?.Session == session) _overlay = null; };
                 _overlay.Show();
-                if (_tray != null) _tray.Text = $"{AppInfo.AppName} — {Loc.T("status.receiving")}";
+                if (_tray != null) _tray.ToolTipText = $"{AppInfo.AppName} — {Loc.T("status.receiving")}";
             });
 
         void IReceiverUi.TransferFinished(ReceiveSession session) =>
-            Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+            Dispatcher.UIThread.Post(() =>
             {
-                if (_tray != null) _tray.Text = $"{AppInfo.AppName} — {Loc.T("status.ready")}";
+                if (_tray != null) _tray.ToolTipText = $"{AppInfo.AppName} — {Loc.T("status.ready")}";
                 if (_overlay?.Session == session) _overlay.ShowFinished();
                 if (session.State == SessionState.Completed && Host.Settings.OpenExplorerWhenDone)
                     SystemHelpers.OpenFolder(session.FolderPath);

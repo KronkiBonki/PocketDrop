@@ -115,7 +115,9 @@ namespace PocketDrop.Core
         {
             try
             {
-                var root = Path.GetPathRoot(Path.GetFullPath(folder));
+                var full = Path.GetFullPath(folder);
+                // Linux: DriveInfo works with any folder (it asks the file system that folder is on).
+                var root = OperatingSystem.IsWindows() ? Path.GetPathRoot(full) : full;
                 if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\", StringComparison.Ordinal)) return true;
                 return new DriveInfo(root).AvailableFreeSpace > bytes + 50L * 1024 * 1024;
             }

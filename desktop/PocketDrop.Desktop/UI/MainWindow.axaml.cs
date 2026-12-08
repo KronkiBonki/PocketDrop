@@ -1,20 +1,29 @@
 using System;
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media.Imaging;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using PocketDrop.Core;
 using QRCoder;
 
 namespace PocketDrop.UI
 {
+    /// <summary>One row of "Recent drops".</summary>
+    public sealed record RecentItem(string Name, string Detail);
+
     public partial class MainWindow : Window
     {
-        private readonly ReceiverHost _host;
+        private readonly ReceiverHost _host = null!;
         private bool _loading = true;
+
+        /// <summary>Only for the Avalonia designer.</summary>
+        public MainWindow() => InitializeComponent();
 
         public MainWindow(ReceiverHost host)
         {
@@ -29,10 +38,19 @@ namespace PocketDrop.UI
             ExplorerBox.IsChecked = s.OpenExplorerWhenDone;
             AutostartBox.IsChecked = s.StartWithWindows;
 
+            // Linux: no Bluetooth receiver yet, and no Windows settings page to open.
+            if (!Transport.BluetoothTransport.IsSupported)
+            {
+                BtBox.IsChecked = false;
+                BtBox.IsEnabled = false;
+                BtHint.IsVisible = false;
+                BtSettingsButton.IsVisible = false;
+            }
+
             LanguageBox.Items.Add(new ComboBoxItem { Content = Loc.T("opt.lang.auto"), Tag = "auto" });
             LanguageBox.Items.Add(new ComboBoxItem { Content = "English", Tag = "en" });
             LanguageBox.Items.Add(new ComboBoxItem { Content = "Български", Tag = "bg" });
-            LanguageBox.SelectedItem = LanguageBox.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == s.Language)
+            LanguageBox.SelectedItem = LanguageBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string?)i.Tag == s.Language)
                                        ?? LanguageBox.Items[0];
 
             var version = UpdateService.CurrentVersion.ToString(3);
@@ -56,49 +74,53 @@ namespace PocketDrop.UI
             _loading = false;
         }
 
-        /// <summary>Raised when the window is closed to the tray.</summary>
+        /// <summary>Raised when the window is minimized to the tray.</summary>
         public event Action? Hiding;
 
-        protected override void OnStateChanged(EventArgs e)
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
-            base.OnStateChanged(e);
+            base.OnPropertyChanged(change);
             // Minimize = hide from the taskbar and keep receiving in the background.
-            // The window comes back from the tray icon or by starting PocketDrop again (e.g. the desktop shortcut).
-            if (WindowState == WindowState.Minimized)
+            // The window comes back from the tray icon or by starting PocketDrop again.
+            if (change.Property == WindowStateProperty && WindowState == WindowState.Minimized)
             {
                 Hide();
                 Hiding?.Invoke();
             }
         }
 
+        private static IBrush Brush(string key) =>
+            Application.Current!.TryFindResource(key, out var value) && value is IBrush b ? b : Brushes.Gray;
+
         // ---- Updates -----------------------------------------------------------------------
 
         private bool _updating;
 
-        private void OnUpdateStateChanged() => Dispatcher.BeginInvoke(RefreshUpdate);
+        private void OnUpdateStateChanged() => Dispatcher.UIThread.Post(RefreshUpdate);
 
         private void RefreshUpdate()
         {
             var update = (Application.Current as App)?.AvailableUpdate;
-            UpdateBanner.Visibility = update == null ? Visibility.Collapsed : Visibility.Visible;
+            UpdateBanner.IsVisible = update != null;
             if (update == null || _updating) return;
+            var canInstall = OperatingSystem.IsWindows() && UpdateService.IsInstalled;
             UpdateTitle.Text = Loc.F("update.available", update.Version.ToString(3));
-            UpdateHint.Text = UpdateService.IsInstalled
+            UpdateHint.Text = canInstall
                 ? Loc.F("update.hint", UpdateService.CurrentVersion.ToString(3))
                 : Loc.T("update.portable");
-            UpdateButton.Content = Loc.T(UpdateService.IsInstalled ? "update.button" : "update.download");
+            UpdateButton.Content = Loc.T(canInstall ? "update.button" : "update.download");
         }
 
-        private async void OnUpdate(object sender, RoutedEventArgs e)
+        private async void OnUpdate(object? sender, RoutedEventArgs e)
         {
             if (Application.Current is not App app || _updating) return;
             _updating = true;
             UpdateButton.IsEnabled = false;
-            UpdateError.Visibility = Visibility.Collapsed;
-            if (UpdateService.IsInstalled)
+            UpdateError.IsVisible = false;
+            if (OperatingSystem.IsWindows() && UpdateService.IsInstalled)
             {
                 UpdateProgress.Value = 0;
-                UpdateProgress.Visibility = Visibility.Visible;
+                UpdateProgress.IsVisible = true;
                 UpdateHint.Text = Loc.F("update.downloading", 0);
             }
 
@@ -112,19 +134,19 @@ namespace PocketDrop.UI
             // Only reached if the app is not quitting for the installer.
             _updating = false;
             UpdateButton.IsEnabled = true;
-            UpdateProgress.Visibility = Visibility.Collapsed;
+            UpdateProgress.IsVisible = false;
             RefreshUpdate();
             if (message != null)
             {
                 UpdateError.Text = message;
-                UpdateError.Visibility = Visibility.Visible;
+                UpdateError.IsVisible = true;
             }
         }
 
-        private async void OnCheckUpdates(object sender, RoutedEventArgs e)
+        private async void OnCheckUpdates(object? sender, RoutedEventArgs e)
         {
             if (Application.Current is not App app) return;
-            UpdateStatus.Visibility = Visibility.Visible;
+            UpdateStatus.IsVisible = true;
             if (app.Updater == null)
             {
                 UpdateStatus.Text = Loc.T("update.notConfigured");
@@ -142,24 +164,25 @@ namespace PocketDrop.UI
             };
         }
 
-        private void OnHostStatusChanged() => Dispatcher.BeginInvoke(() => { RefreshStatus(); RefreshNetwork(); });
+        private void OnHostStatusChanged() => Dispatcher.UIThread.Post(() => { RefreshStatus(); RefreshNetwork(); });
 
         private void RefreshStatus()
         {
             var s = _host.Settings;
             var receiving = (s.WifiEnabled && _host.WifiRunning) || _host.BluetoothRunning || _host.RemoteReady;
             StatusText.Text = Loc.T(receiving ? "status.ready" : "status.off");
-            StatusDot.Fill = (System.Windows.Media.Brush)FindResource(receiving ? "Success" : "Danger");
+            StatusDot.Fill = Brush(receiving ? "Success" : "Danger");
 
             WifiError.Text = _host.WifiError ?? "";
-            WifiError.Visibility = _host.WifiError == null ? Visibility.Collapsed : Visibility.Visible;
-            BrowserCard.Visibility = s.WifiEnabled ? Visibility.Visible : Visibility.Collapsed;
+            WifiError.IsVisible = _host.WifiError != null;
+            BrowserCard.IsVisible = s.WifiEnabled;
 
-            if (_host.BluetoothRunning) BtStatus.Text = Loc.T("bt.running");
+            if (!Transport.BluetoothTransport.IsSupported) BtStatus.Text = Loc.T("bt.notSupported");
+            else if (_host.BluetoothRunning) BtStatus.Text = Loc.T("bt.running");
             else if (!_host.BluetoothAdapterPresent) BtStatus.Text = Loc.T("bt.noAdapter");
             else if (_host.BluetoothError != null) BtStatus.Text = Loc.F("bt.failed", _host.BluetoothError);
             else BtStatus.Text = Loc.T("bt.disabled");
-            BtStatus.Foreground = (System.Windows.Media.Brush)FindResource(_host.BluetoothRunning ? "Success" : "TextSecondary");
+            BtStatus.Foreground = Brush(_host.BluetoothRunning ? "Success" : "TextSecondary");
             RefreshRemote();
         }
 
@@ -170,7 +193,7 @@ namespace PocketDrop.UI
         private void RefreshRemote()
         {
             var enabled = _host.Settings.RemoteEnabled;
-            RemotePanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            RemotePanel.IsVisible = enabled;
             if (!enabled) return;
 
             var t = _host.Tunnel;
@@ -200,16 +223,16 @@ namespace PocketDrop.UI
                 }
             }
 
-            RemoteProgress.Visibility = downloading ? Visibility.Visible : Visibility.Collapsed;
-            var show = link == null ? Visibility.Collapsed : Visibility.Visible;
-            RemoteLink.Visibility = RemoteButtons.Visibility = RemoteQrBorder.Visibility = show;
+            RemoteProgress.IsVisible = downloading;
+            var show = link != null;
+            RemoteLink.IsVisible = RemoteButtons.IsVisible = RemoteQrBorder.IsVisible = show;
             RemoteLink.Text = link ?? "";
             if (link == _lastRemoteLink) return;
             _lastRemoteLink = link;
             RemoteQr.Source = link == null ? null : MakeQr(link);
         }
 
-        private async void OnRemoteToggled(object sender, RoutedEventArgs e)
+        private async void OnRemoteToggled(object? sender, RoutedEventArgs e)
         {
             _host.Settings.RemoteEnabled = RemoteBox.IsChecked == true;
             Save();
@@ -219,17 +242,32 @@ namespace PocketDrop.UI
             RefreshStatus();
         }
 
-        private async void OnCopyRemote(object sender, RoutedEventArgs e)
+        private async Task<bool> CopyAsync(string text)
         {
-            if (_lastRemoteLink == null) return;
-            try { Clipboard.SetText(_lastRemoteLink); }
-            catch (Exception ex) { Log.Error("Clipboard failed", ex); return; }
+            try
+            {
+                if (Clipboard == null) return false;
+                await Clipboard.SetTextAsync(text);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Clipboard failed", ex);
+                return false;
+            }
+        }
+
+        private async void OnCopyRemote(object? sender, RoutedEventArgs e)
+        {
+            if (_lastRemoteLink == null || !await CopyAsync(_lastRemoteLink)) return;
             CopyRemoteButton.Content = Loc.T("remote.copied");
-            await System.Threading.Tasks.Task.Delay(2000);
+            await Task.Delay(2000);
             CopyRemoteButton.Content = Loc.T("remote.copy");
         }
 
-        private async void OnNewRemoteLink(object sender, RoutedEventArgs e)
+        private void OnRemoteLinkClick(object? sender, PointerReleasedEventArgs e) => OnCopyRemote(sender, e);
+
+        private async void OnNewRemoteLink(object? sender, RoutedEventArgs e)
         {
             if (sender is Button b) b.IsEnabled = false;
             await _host.RenewRemoteLinkAsync();
@@ -250,18 +288,13 @@ namespace PocketDrop.UI
             QrImage.Source = url == null ? null : MakeQr(url);
         }
 
-        private static BitmapImage MakeQr(string text)
+        internal static Bitmap MakeQr(string text)
         {
             using var generator = new QRCodeGenerator();
             using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
             var png = new PngByteQRCode(data).GetGraphic(8);
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.StreamSource = new MemoryStream(png);
-            image.EndInit();
-            image.Freeze();
-            return image;
+            using var stream = new MemoryStream(png);
+            return new Bitmap(stream);
         }
 
         private void RefreshFolder() => FolderText.Text = _host.Settings.BaseFolder;
@@ -269,10 +302,10 @@ namespace PocketDrop.UI
         public void RefreshRecent()
         {
             var items = ReceiveFolders.List(_host.Settings.BaseFolder).Take(6)
-                .Select(f => new { f.Name, Detail = $"{Loc.F("recent.files", f.Files)} · {f.Modified.ToLocalTime():g}" })
+                .Select(f => new RecentItem(f.Name, $"{Loc.F("recent.files", f.Files)} · {f.Modified.ToLocalTime():g}"))
                 .ToList();
             RecentList.ItemsSource = items;
-            RecentEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RecentEmpty.IsVisible = items.Count == 0;
         }
 
         private void Save()
@@ -283,9 +316,9 @@ namespace PocketDrop.UI
 
         // ---- Handlers -----------------------------------------------------------------------
 
-        private void OnNameChanged(object sender, RoutedEventArgs e)
+        private void OnNameChanged(object? sender, RoutedEventArgs e)
         {
-            var name = NameBox.Text.Trim();
+            var name = (NameBox.Text ?? "").Trim();
             if (name.Length == 0) name = Environment.MachineName;
             NameBox.Text = name;
             if (name == _host.Settings.DeviceName) return;
@@ -293,15 +326,15 @@ namespace PocketDrop.UI
             Save();
         }
 
-        private void OnOpenFolder(object sender, RoutedEventArgs e)
+        private void OnOpenFolder(object? sender, RoutedEventArgs e)
         {
             Directory.CreateDirectory(_host.Settings.BaseFolder);
             SystemHelpers.OpenFolder(_host.Settings.BaseFolder);
         }
 
-        private void OnChangeFolder(object sender, RoutedEventArgs e)
+        private async void OnChangeFolder(object? sender, RoutedEventArgs e)
         {
-            var picked = SetupWindow.PickFolder(this, _host.Settings.BaseFolder);
+            var picked = await SetupWindow.PickFolderAsync(this, _host.Settings.BaseFolder);
             if (picked == null) return;
             _host.Settings.BaseFolder = picked;
             Save();
@@ -309,7 +342,7 @@ namespace PocketDrop.UI
             RefreshRecent();
         }
 
-        private async void OnWifiToggled(object sender, RoutedEventArgs e)
+        private async void OnWifiToggled(object? sender, RoutedEventArgs e)
         {
             _host.Settings.WifiEnabled = WifiBox.IsChecked == true;
             Save();
@@ -318,7 +351,7 @@ namespace PocketDrop.UI
             WifiBox.IsEnabled = true;
         }
 
-        private async void OnBluetoothToggled(object sender, RoutedEventArgs e)
+        private async void OnBluetoothToggled(object? sender, RoutedEventArgs e)
         {
             _host.Settings.BluetoothEnabled = BtBox.IsChecked == true;
             Save();
@@ -327,20 +360,20 @@ namespace PocketDrop.UI
             BtBox.IsEnabled = true;
         }
 
-        private void OnBluetoothSettings(object sender, RoutedEventArgs e) => SystemHelpers.OpenUri("ms-settings:bluetooth");
+        private void OnBluetoothSettings(object? sender, RoutedEventArgs e) => SystemHelpers.OpenUri("ms-settings:bluetooth");
 
-        private void OnUrlClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private async void OnUrlClick(object? sender, PointerReleasedEventArgs e)
         {
-            if (_lastUrl != null) Clipboard.SetText(_lastUrl);
+            if (_lastUrl != null) await CopyAsync(_lastUrl);
         }
 
-        private void OnRecentClick(object sender, RoutedEventArgs e)
+        private void OnRecentClick(object? sender, RoutedEventArgs e)
         {
-            if (sender is FrameworkElement { Tag: string name })
+            if (sender is Control { Tag: string name })
                 SystemHelpers.OpenFolder(Path.Combine(_host.Settings.BaseFolder, name));
         }
 
-        private void OnOptionsChanged(object sender, RoutedEventArgs e)
+        private void OnOptionsChanged(object? sender, RoutedEventArgs e)
         {
             if (_loading) return;
             _host.Settings.OpenExplorerWhenDone = ExplorerBox.IsChecked == true;
@@ -349,7 +382,7 @@ namespace PocketDrop.UI
             Save();
         }
 
-        private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+        private void OnLanguageChanged(object? sender, SelectionChangedEventArgs e)
         {
             if (_loading || LanguageBox.SelectedItem is not ComboBoxItem { Tag: string lang }) return;
             _host.Settings.Language = lang;
