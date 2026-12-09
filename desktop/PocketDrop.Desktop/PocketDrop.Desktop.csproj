@@ -25,6 +25,8 @@
     <Copyright>MIT License</Copyright>
     <!-- Windows-only calls are guarded with OperatingSystem.IsWindows(). -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <!-- Linux Bluetooth reads and writes the RFCOMM socket BlueZ hands over (Transport/BluetoothTransport.cs). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,6 +43,9 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.3" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
+    <!-- D-Bus, for Bluetooth through BlueZ on Linux. Avalonia brings 0.20.0, which has a known security problem
+         (GHSA-xrw6-gwf8-vvr9); 0.21.3 is the fixed version of the same API. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
 
   <ItemGroup>

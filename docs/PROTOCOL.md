@@ -6,7 +6,7 @@ A phone reaches the PC in one of three ways. All three end up in the same receiv
 | Transport | Used by | PC side |
 |-----------|---------|---------|
 | TLS over TCP, port **45455** | Android app over Wi‑Fi | `TcpTransport` |
-| Bluetooth RFCOMM, service UUID **`7a1c3e52-5d0b-4b8e-9f43-2c6a0d1e8b71`** (Windows PC only) | Android app over Bluetooth | `BluetoothTransport` |
+| Bluetooth RFCOMM, service UUID **`7a1c3e52-5d0b-4b8e-9f43-2c6a0d1e8b71`** | Android app over Bluetooth | `BluetoothTransport` (Windows API, or BlueZ on Linux) |
 | HTTPS, port **45456** (encrypted API inside) | Any browser (iPhone, Android, tablets) | `WebServer` |
 | HTTP on **127.0.0.1:45457**, reached through a Cloudflare quick tunnel | Any browser, from anywhere | `WebServer` + `CloudflareTunnel` |
 
@@ -25,7 +25,7 @@ a login that proves both sides know the secret. The secret is tied (the **bindin
 | Where | Binding | Who checks the PC is the right PC |
 |-------|---------|-----------------------------|
 | App over Wi‑Fi | `tls:<SHA-256 of the PC certificate (DER), lowercase hex>` | The app pins the certificate fingerprint it saw when pairing |
-| App over Bluetooth | `bluetooth` | Windows Bluetooth pairing (the link is encrypted) |
+| App over Bluetooth | `bluetooth` | The system's Bluetooth pairing (the link is encrypted) |
 | Browser | `web` | AES‑GCM with keys only the paired page and the PC know (the HTTPS certificate is self-signed, so the browser can't check it) |
 
 The PC certificate is a self-signed ECDSA P‑256 certificate valid for 20 years, kept in `identity.pfx` in the config folder.
@@ -73,6 +73,11 @@ serverProof = HMAC(secret, "PocketDrop-auth-server-v1|" + challenge + "|" + bind
 Over Wi‑Fi the phone opens a TLS connection to port 45455. It does not trust the certificate through a CA: it records
 the certificate's SHA‑256 fingerprint and, once paired, refuses any other certificate from that PC ("PC identity changed",
 the phone offers to pair again).
+
+Over Bluetooth the phone connects to the RFCOMM service with the UUID above (found through SDP). On Linux the PC
+registers it with BlueZ over D-Bus (`org.bluez.ProfileManager1.RegisterProfile`, role server, RFCOMM channel 22, or the
+next free one up to 30, `RequireAuthentication` so only Bluetooth-paired, encrypted links get through); BlueZ hands each
+connection to PocketDrop as a socket (`org.bluez.Profile1.NewConnection`).
 
 Control messages are **frames**: a 4‑byte big‑endian length followed by that many bytes of UTF‑8 JSON (max 1 MiB).
 File contents are sent raw, outside frames.

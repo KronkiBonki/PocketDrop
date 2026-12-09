@@ -100,6 +100,40 @@ namespace PocketDrop.Core
             }
         }
 
+        /// <summary>
+        /// Opens the system's Bluetooth settings, where the phone is paired with the PC: Windows Settings, or on Linux
+        /// the KDE, GNOME or Blueman Bluetooth page (whichever is installed).
+        /// </summary>
+        public static void OpenBluetoothSettings()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                OpenUri("ms-settings:bluetooth");
+                return;
+            }
+            foreach (var (exe, arg) in new[]
+            {
+                ("systemsettings", "kcm_bluetooth"), ("systemsettings5", "kcm_bluetooth"),
+                ("gnome-control-center", "bluetooth"), ("blueman-manager", ""),
+            })
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
+                    if (arg.Length > 0) psi.ArgumentList.Add(arg);
+                    using var _ = Process.Start(psi);
+                    return;
+                }
+                catch (System.ComponentModel.Win32Exception) { /* not installed: try the next one */ }
+                catch (Exception ex)
+                {
+                    Log.Error($"Could not start {exe}", ex);
+                    return;
+                }
+            }
+            Log.Info("No Bluetooth settings app found");
+        }
+
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         /// <summary>Linux: ~/.config/autostart/pocketdrop.desktop (works in KDE, GNOME, XFCE…).</summary>

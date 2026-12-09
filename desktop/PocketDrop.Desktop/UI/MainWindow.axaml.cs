@@ -45,7 +45,7 @@ namespace PocketDrop.UI
             ExplorerBox.IsChecked = s.OpenExplorerWhenDone;
             AutostartBox.IsChecked = s.StartWithWindows;
 
-            // Linux: no Bluetooth receiver yet, and no Windows settings page to open.
+            // A system without a Bluetooth receiver (not Windows or Linux).
             if (!Transport.BluetoothTransport.IsSupported)
             {
                 BtBox.IsChecked = false;
@@ -464,7 +464,7 @@ namespace PocketDrop.UI
             BtBox.IsEnabled = true;
         }
 
-        private void OnBluetoothSettings(object? sender, RoutedEventArgs e) => SystemHelpers.OpenUri("ms-settings:bluetooth");
+        private void OnBluetoothSettings(object? sender, RoutedEventArgs e) => SystemHelpers.OpenBluetoothSettings();
 
         private async void OnUrlClick(object? sender, PointerReleasedEventArgs e)
         {

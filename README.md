@@ -20,7 +20,7 @@ When it's done, the PC opens the folder with everything you sent. It works the o
   or fetch files, and everything is encrypted, also on Wi‑Fi you don't trust.
 - **Windows and Linux.** The PC app runs in the system tray and can start with the computer.
 - **Wi‑Fi and Bluetooth.** Wi‑Fi is fast and finds your PC automatically. Bluetooth works without any shared network
-  (Windows PCs only for now).
+  (Windows and Linux PCs).
 - **Confirm on the PC.** Nothing is saved until you press *Accept*.
 - **Progress bar in the top‑right corner** with speed and time left; cancel from either side.
 - **One folder per drop.** The phone names the folder (or leaves it empty for a date/time name), or adds to an
@@ -101,9 +101,11 @@ link changes every time PocketDrop starts (and when you press **New link**), so 
 Speed depends on the phone's upload speed. This way works in the browser only (on Android, open the link in Chrome),
 and only for sending to the PC.
 
-### Bluetooth (Windows PC)
+### Bluetooth
 
-1. Pair the phone with the PC once: Windows *Settings → Bluetooth & devices → Add device*.
+1. Pair the phone with the PC once in the PC's Bluetooth settings (the **Bluetooth settings** button in PocketDrop
+   opens them): Windows *Settings → Bluetooth & devices → Add device*; on Linux the KDE/GNOME Bluetooth settings
+   (needs BlueZ, the usual Linux Bluetooth service).
 2. Turn on *Receive over Bluetooth* in PocketDrop on the PC.
 3. In the Android app choose **Bluetooth** and your PC (it asks for the PocketDrop code the first time).
 
@@ -187,7 +189,8 @@ docs/PROTOCOL.md                Protocol v2 (pairing, TLS, Bluetooth, encrypted 
   the files or pretend to be your PC.
 - **Browser:** HTTPS plus AES‑GCM encryption with a key from pairing, so even with the certificate warning nobody on
   the network can read or change the files.
-- **Bluetooth:** encrypted by the Windows Bluetooth pairing; the PocketDrop pairing decides which phones may connect.
+- **Bluetooth:** encrypted by the system's Bluetooth pairing (Windows, or BlueZ on Linux, which only lets paired
+  phones connect); the PocketDrop pairing decides which phones may send.
 - **From anywhere** is off by default. When on, the tunnel reaches only a port on 127.0.0.1 that refuses everything
   without the link's key. The key never reaches Cloudflare and the files are encrypted with it end to end.
   Use **New link** if you shared the link by mistake.
